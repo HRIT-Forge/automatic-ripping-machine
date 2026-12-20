@@ -1,4 +1,4 @@
-# Docker Standalone. Use the stack name arm-ripper-dev. UI testing only.
+# Docker Standalone. Use arm-ripper-dev; stop production before hardware testing.
 services:
   arm-ripper-dev:
     build:
@@ -10,6 +10,24 @@ services:
     container_name: arm-ripper-dev
     restart: "no"
     privileged: false
+    # Eight optical drives and their verified SCSI partners. No disk devices.
+    devices:
+      - /dev/sr0:/dev/sr0:rw
+      - /dev/sr1:/dev/sr1:rw
+      - /dev/sr2:/dev/sr2:rw
+      - /dev/sr3:/dev/sr3:rw
+      - /dev/sr4:/dev/sr4:rw
+      - /dev/sr5:/dev/sr5:rw
+      - /dev/sr6:/dev/sr6:rw
+      - /dev/sr7:/dev/sr7:rw
+      - /dev/sg0:/dev/sg0:rw
+      - /dev/sg1:/dev/sg1:rw
+      - /dev/sg2:/dev/sg2:rw
+      - /dev/sg3:/dev/sg3:rw
+      - /dev/sg4:/dev/sg4:rw
+      - /dev/sg5:/dev/sg5:rw
+      - /dev/sg7:/dev/sg7:rw
+      - /dev/sg8:/dev/sg8:rw
     environment:
       ARM_UID: "1000"
       ARM_GID: "1000"
@@ -21,7 +39,7 @@ services:
       - dev-home:/home/arm
       - dev-config:/etc/arm/config
 
-# Project-scoped volumes. No host mounts, optical devices or production credentials.
+# Project-scoped volumes. No production storage or credentials.
 volumes:
   dev-home:
   dev-config:
