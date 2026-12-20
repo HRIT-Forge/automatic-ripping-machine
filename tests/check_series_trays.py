@@ -1,0 +1,184 @@
+"""No device access. Simulate ARM inventory, Linux optical status and concurrent users."""
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import stat
+import sys
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, call, patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / "arm"), str(ROOT)]
+from series_guide import planning, tray  # noqa: E402
+from series_guide.store import Store  # noqa: E402
+
+
+class Operation(unittest.TestCase):
+    def test_only_empty_optical_tray_can_move(self):
+        for status in (0, 1, 2, 3, 4, -1, 9):
+            with self.subTest(status=status), patch.object(tray.os, "fstat") as metadata:
+                metadata.return_value = SimpleNamespace(st_mode=stat.S_IFBLK, st_rdev=1)
+                ioctl = Mock(return_value=status)
+                args = (8, 5, ioctl, lambda _: 11, lambda _: 5)
+                if status in {1, 2}:
+                    result = tray._open_if_empty(*args)
+                    self.assertEqual(result, "requested" if status == 1 else "already_open")
+                else:
+                    with self.assertRaises(ValueError):
+                        tray._open_if_empty(*args)
+                expected = [call(8, tray.CDROM_DRIVE_STATUS, tray.CDSL_CURRENT)]
+                if status == 1:
+                    expected.append(call(8, tray.CDROMEJECT, 0))
+                self.assertEqual(ioctl.call_args_list, expected)
+
+    def test_reject_mismapped_device_before_ioctl(self):
+        for mode, major, minor in [(stat.S_IFCHR, 21, 1), (stat.S_IFBLK, 8, 1), (stat.S_IFBLK, 11, 0)]:
+            with patch.object(tray.os, "fstat", return_value=SimpleNamespace(st_mode=mode, st_rdev=0)):
+                ioctl = Mock()
+                with self.assertRaisesRegex(ValueError, "mapping"):
+                    tray._open_if_empty(8, 1, ioctl, lambda _: major, lambda _: minor)
+                ioctl.assert_not_called()
+        for path in ("/dev/sg6", "/dev/sda", "/dev/sr0/../sr1", "sr1"):
+            with self.assertRaises(ValueError):
+                tray.open_empty(path)
+
+
+class Guide(unittest.TestCase):
+    def setUp(self):
+        root = TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        self.store = Store(Path(root.name)/"arm.db")
+        self.paths = ["/dev/sr7", "/dev/sr1", "/dev/sr5"]
+        self.drives = [dict(path=p, busy=False, bd=True) for p in self.paths]
+        options = dict(title="Taxi", media="bd", drives=self.paths, seasons=[dict(s=1, count=5)])
+        self.key = self.store.start(planning.make_session(options, dict(provider="manual"), self.paths))["id"]
+        mock = patch.object(tray, "open_empty", return_value="requested")
+        self.hardware = mock.start()
+        self.addCleanup(mock.stop)
+
+    def loading(self):
+        return self.store.view()[0].get("loading")
+
+    def request(self, number, run=None, **kwargs):
+        r = dict(disc=number, s=1, d=number, run=run, attempt=0)
+        self.store.open_next(self.key, dict(r, **kwargs), lambda: self.drives)
+
+    def insert(self, number, label):
+        token = self.store.claim(self.paths[number-1], 90+number, label)
+        self.store.begin_load(token)
+        return token
+
+    def test_one_drive_at_a_time(self):
+        self.request(1, drive="/dev/sg6")
+        run = self.loading()["run"]
+        with self.assertRaises(ValueError):
+            self.request(2, run)
+        self.insert(1, "TAXI_SEASON1_DISC1")
+        self.request(2, run)
+        self.insert(2, "TAXI")
+        with self.assertRaises(ValueError):
+            self.request(3, run)
+        self.store.confirm_load(self.key, dict(disc=2, job=92, s=1, d=2, drive=self.paths[1], position="S1D2"))
+        self.request(3, run)
+        self.insert(3, "TAXI_S1D3")
+        self.assertIsNone(self.loading())
+        self.assertEqual(self.hardware.call_args_list, [call(p) for p in self.paths])
+
+    def test_restart_drops_abandoned_claim_without_releasing_live_worker(self):
+        self.request(1)
+        lost = self.store.claim(self.paths[0], 71, "TAXI", owner=[3, 1.0])
+        live = self.store.claim(self.paths[1], 72, "TAXI", owner=[4, 2.0])
+        self.store.begin_load(lost)
+        self.store.recover(lambda owner: owner == [4, 2.0])
+        self.assertIsNone(self.loading())
+        self.assertEqual([d["state"] for d in self.store.view()[0]["discs"][:2]], ["blocked", "checking"])
+        self.store.retry(*lost)
+        self.assertIsNotNone(self.store.claim(self.paths[0], 73, "TAXI"))
+        self.assertFalse(self.store.load_pending(live))
+        self.hardware.assert_called_once()
+
+    def test_restart_keeps_interrupted_publication_for_review(self):
+        token = self.insert(1, "TAXI_S1D1")
+        with self.store.owned(token, {"checking"}) as (_, disc):
+            disc.update(state="publishing", saved_names={"title.mkv": "Taxi-S01E01.mkv"})
+        self.store.recover(lambda owner: False)
+        disc = self.store.view()[0]["discs"][0]
+        self.assertEqual(disc["state"], "review")
+        self.assertIn("title.mkv", disc["saved_names"])
+        self.store.pause(self.key, False, [])
+
+    def test_mixed_media_rechecks_the_actual_disc_format(self):
+        self.store.pause(self.key, False, [])
+        options = dict(drives=self.paths, selection=["1.1", "1.2", "1.3"], media="any")
+        discs = [dict(s=1, d=n, format=fmt, tracks=[], first=1) for n, fmt in
+                 enumerate(["Blu-ray", "DVD", "BD50"], 1)]
+        pack = dict(provider="disc", title="Example", discs=discs)
+        with self.assertRaisesRegex(ValueError, "Blu-ray"):
+            planning.make_session(options, pack, self.paths, [])
+        state = planning.make_session(options, pack, self.paths, self.paths[1:2])
+        self.assertEqual([d["drive"] for d in state["discs"]], [self.paths[1], self.paths[0], ""])
+        self.key = self.store.start(state)["id"]
+        self.drives[1]["bd"] = False
+        with self.assertRaisesRegex(ValueError, "available"):
+            self.request(1)
+        self.hardware.assert_not_called()
+        token = self.store.claim(self.paths[0], 20, "Example")
+        self.store.begin_load(token)
+        with self.assertRaisesRegex(ValueError, "DVD-only"):
+            self.store.confirm_load(self.key, dict(disc=2, job=20, drive=self.paths[0], s=1, d=2, position="S1D3"))
+
+    def test_wrong_bay_never_advances_the_expected_bay(self):
+        self.request(1)
+        self.insert(2, "TAXI_S1D2")
+        self.assertEqual(self.loading()["queue"], [1, 3])
+        self.assertEqual(self.store.view()[0]["discs"][1]["state"], "confirming")
+        with self.assertRaises(ValueError):
+            self.request(3, self.loading()["run"])
+        self.hardware.assert_called_once_with(self.paths[0])
+
+    def test_two_browsers_one_physical_request(self):
+        def click(_):
+            try:
+                self.request(1)
+                return True
+            except ValueError:
+                return False
+        with ThreadPoolExecutor(2) as pool:
+            self.assertEqual(sum(pool.map(click, range(2))), 1)
+        self.hardware.assert_called_once()
+
+    def test_unavailable_and_stale(self):
+        for values in [dict(busy=True), dict(bd=False), dict(path="/dev/sr8")]:
+            prior = self.drives[0]
+            self.drives[0] = dict(prior, **values)
+            with self.assertRaises(ValueError):
+                self.request(1)
+            self.drives[0] = prior
+        with self.assertRaises(ValueError):
+            self.request(1, attempt=1)
+        with self.assertRaises(ValueError):
+            self.request(2)
+        self.hardware.assert_not_called()
+        self.assertIsNone(self.loading())
+
+    def test_stop_is_manual_and_does_not_move_trays(self):
+        self.request(1)
+        run = self.loading()["run"]
+        self.store.stop_loading(self.key, run)
+        with self.assertRaises(ValueError):
+            self.request(1, run)
+        self.insert(1, "TAXI_S1D1")
+        self.hardware.assert_called_once()
+        self.assertIsNone(self.loading())
+
+    def test_failed_open_keeps_manual_loading(self):
+        self.hardware.side_effect = ValueError("Occupied")
+        with self.assertRaisesRegex(ValueError, "Occupied"):
+            self.request(1)
+        self.assertIsNone(self.loading())
+        self.assertEqual(self.store.view()[0]["discs"][0]["state"], "insert")
+
+
+if __name__ == "__main__":
+    unittest.main()

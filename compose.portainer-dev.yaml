@@ -1,0 +1,27 @@
+# Docker Standalone. Use the stack name arm-ripper-dev. UI testing only.
+services:
+  arm-ripper-dev:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: guided-series-dev
+    image: hrit-forge/arm-ripper:guided-series-dev
+    pull_policy: build
+    container_name: arm-ripper-dev
+    restart: "no"
+    privileged: false
+    environment:
+      ARM_UID: "1000"
+      ARM_GID: "1000"
+      ARM_DEV_PROFILE: "${ARM_DEV_PROFILE:-}"
+      TZ: "${TZ:-Etc/UTC}"
+    ports:
+      - "${ARM_DEV_PORT:-8081}:8080"
+    volumes:
+      - dev-home:/home/arm
+      - dev-config:/etc/arm/config
+
+# Project-scoped volumes. No host mounts, optical devices or production credentials.
+volumes:
+  dev-home:
+  dev-config:

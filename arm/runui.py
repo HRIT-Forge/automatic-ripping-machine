@@ -21,6 +21,9 @@ def startup():
     """ARM UI Startup check on database config"""
     db_update = arm.ui.utils.arm_db_check()
     if db_update["db_current"]:
+        from arm.series_guide.store import Store
+        from arm.series_guide.worker import is_alive
+        Store(cfg.arm_config["DBFILE"]).recover(is_alive)
         app.logger.info("Updating Optical Drives")
         arm.ui.settings.DriveUtils.drives_update(startup=True)
 

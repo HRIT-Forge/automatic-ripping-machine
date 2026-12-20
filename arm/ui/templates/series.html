@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="csrf-token" content="{{ csrf_token() }}">
+<title>Series · ARM</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/series.css') }}">
+</head>
+<body>
+<header><div class="bar">
+  <a class="brand" href="/" id="brand"><span class="vinyl"></span>ARM</a>
+  <span class="divider"></span><span class="section">Series</span>
+  <span id="signal">Connecting</span>
+  <button id="sessions" data-action="sessions" class="quiet">Sessions</button>
+  <button data-action="new" class="primary"><span aria-hidden="true">＋</span> New series</button>
+</div></header>
+<div id="demo-banner" hidden></div>
+<main id="main"><div class="loading">Loading your series…</div></main>
+<div id="alert" role="status" hidden></div>
+<dialog id="dialog" aria-labelledby="dialogTitle"></dialog>
+<footer>Automatic Ripping Machine <span>·</span> Series
+<a href="https://thediscdb.com/" target="_blank" rel="noopener">TheDiscDb</a>
+<a href="https://www.tvmaze.com/" target="_blank" rel="noopener">TVmaze</a>
+<a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA</a></footer>
+<script defer src="{{ url_for('static', filename='js/series.js') }}"></script>
+</body></html>

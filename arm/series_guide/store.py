@@ -1,0 +1,269 @@
+"""One durable assignment per disc. Database locks are never held while ripping or copying."""
+from contextlib import contextmanager, closing
+import json
+from pathlib import Path
+import secrets
+import sqlite3
+import time
+
+from . import batch, planning as plan, tray
+
+
+def pick(state, number):
+    index = plan.integer(number, 1, len(state["discs"])) - 1
+    return state["discs"][index]
+
+
+def advance_loading(state, disc):
+    """Only an identified job in the prompted drive releases the next tray."""
+    run = state.get("loading")
+    if run and run["queue"][0] == disc["id"]:
+        run["queue"].pop(0)
+        run["tray"] = None
+        if not run["queue"]:
+            state.pop("loading")
+
+
+class Store:
+    def __init__(self, dbfile):
+        self.path = Path(dbfile).with_name("arm-series.sqlite3")
+
+    @contextmanager
+    def _db(self, write=False):
+        with closing(sqlite3.connect(self.path, timeout=15)) as db, db:
+            if write:
+                db.execute("BEGIN IMMEDIATE")
+            db.execute("CREATE TABLE IF NOT EXISTS batch (id TEXT PRIMARY KEY, active INTEGER, data TEXT)")
+            db.execute("CREATE TABLE IF NOT EXISTS catalog (id TEXT PRIMARY KEY, expires REAL, data TEXT)")
+            yield db
+
+    def cache(self, item):
+        key = secrets.token_hex(16)
+        with self._db(True) as db:
+            db.execute("DELETE FROM catalog WHERE expires < ?", (time.time(),))
+            db.execute("INSERT INTO catalog VALUES (?,?,?)", (key, time.time()+86400, json.dumps(item)))
+        return key
+
+    def cached(self, key):
+        with self._db() as db:
+            row = db.execute("SELECT data FROM catalog WHERE id=? AND expires>?", (key, time.time())).fetchone()
+            if not row:
+                raise ValueError("Search expired. Please choose the edition again.")
+            return json.loads(row[0])
+
+    def _save(self, db, state):
+        db.execute("UPDATE batch SET data=?, active=? WHERE id=?",
+                   (json.dumps(state), int(state["active"]), state["id"]))
+
+    @contextmanager
+    def update(self, key):
+        with self._db(True) as db:
+            row = db.execute("SELECT data FROM batch WHERE id=?", (key,)).fetchone()
+            if not row:
+                raise ValueError("Unknown series session.")
+            state = json.loads(row[0])
+            yield state
+            self._save(db, state)
+
+    def start(self, state):
+        with self._db(True) as db:
+            if db.execute("SELECT 1 FROM batch WHERE active").fetchone():
+                raise ValueError("Pause the active session first.")
+            state["id"] = secrets.token_hex(12)
+            db.execute("INSERT INTO batch VALUES (?,1,?)", (state["id"], json.dumps(state)))
+        return state
+
+    def view(self, key=None):
+        with self._db() as db:
+            rows = db.execute("SELECT data FROM batch ORDER BY active DESC,rowid DESC")
+            history, current = [], None
+            for data, in rows:
+                state = json.loads(data)
+                done = sum(d["state"] == "verified" for d in state["discs"])
+                history.append(dict(id=state["id"], title=state["title"], year=state["year"], active=state["active"],
+                                    done=done, total=len(state["discs"])))
+                if (not key and current is None) or state["id"] == key:
+                    current = state
+            return current, history
+
+    def pause(self, key, active, available):
+        with self._db(True) as db:
+            row = db.execute("SELECT data FROM batch WHERE id=?", (key,)).fetchone()
+            if not row:
+                raise ValueError("Session not found.")
+            state = json.loads(row[0])
+            if any(d["state"] in plan.BUSY for d in state["discs"]):
+                raise ValueError("Let the active jobs finish before changing sessions.")
+            if active:
+                if db.execute("SELECT 1 FROM batch WHERE active AND id!=?", (key,)).fetchone():
+                    raise ValueError("Pause the other session first.")
+                if not set(state["drives"]) <= set(available):
+                    raise ValueError("One or more selected drives are unavailable.")
+            state["active"] = active
+            state.pop("loading", None)
+            plan.assign(state)
+            self._save(db, state)
+
+    def open_next(self, key, request, inventory):
+        """An explicit POST opens one tray. Reading the dashboard never moves hardware."""
+        with self.update(key) as state:
+            if not state["active"]:
+                raise ValueError("Resume this session first.")
+            run = state.get("loading")
+            if not run:
+                if request.get("run"):
+                    raise ValueError("This loading guide has ended.")
+                queue = [d["id"] for d in state["discs"] if d["state"] == "insert"]
+                if not queue:
+                    raise ValueError("No drives are waiting for a disc.")
+                run = state["loading"] = dict(run=secrets.token_hex(12), queue=queue, tray=None)
+            elif request.get("run") != run["run"] or run["tray"]:
+                raise ValueError("Another tray is already being guided. Refresh the drive list.")
+            disc = pick(state, run["queue"][0])
+            if (disc["state"] != "insert" or request.get("disc") != disc["id"] or
+                    request.get("s") != disc["s"] or request.get("d") != disc["d"] or
+                    request.get("attempt") != len(disc.get("attempts", []))):
+                raise ValueError("The disc request changed. Refresh the drive list.")
+            # Never use a browser-supplied device path. Recheck busy and media
+            # status against ARM at the moment of the physical operation.
+            path = disc["drive"]
+            drives = [row for row in inventory() if row["path"] == path]
+            if (path not in state["drives"] or len(drives) != 1 or drives[0]["busy"]
+                    or (plan.disc_media(disc, state.get("media")) == "bd" and not drives[0]["bd"])):
+                raise ValueError("The requested drive is no longer available.")
+            run["tray"] = tray.open_empty(path)
+
+    def stop_loading(self, key, run_id):
+        with self.update(key) as state:
+            if not state.get("loading") or state["loading"]["run"] != run_id:
+                raise ValueError("The loading guide changed. Refresh the drive list.")
+            state.pop("loading")
+
+    def recover(self, is_alive):
+        """Recover abandoned workers at startup without disturbing an independent live rip."""
+        if not self.path.is_file():
+            return
+        with self._db(True) as db:
+            for data, in db.execute("SELECT data FROM batch").fetchall():
+                state = json.loads(data)
+                changed = False
+                for disc in state["discs"]:
+                    if disc["state"] not in plan.BUSY or is_alive(disc.get("owner")):
+                        continue
+                    if disc["state"] == "publishing":
+                        disc.update(state="review", reason="Saving was interrupted. Review and retry the same names.")
+                    else:
+                        disc.update(state="blocked", reason="Worker stopped. Check the disc and any RAW files first.")
+                    disc.pop("owner", None)
+                    changed = True
+                if changed:
+                    state.pop("loading", None)
+                    plan.assign(state)
+                    self._save(db, state)
+
+    def claim(self, drive, job, label, owner=None):
+        if not self.path.is_file():
+            return None
+        with self._db(True) as db:
+            row = db.execute("SELECT data FROM batch WHERE active").fetchone()
+            if not row:
+                return None
+            state = json.loads(row[0])
+            if drive not in state["drives"]:
+                return None
+            disc = next((d for d in state["discs"] if d["state"] == "insert" and d["drive"] == drive), None)
+            if not disc:
+                raise ValueError("No disc requested in this series drive. Check the Series screen.")
+            loading = state.get("loading")
+            if loading and disc["id"] != loading["queue"][0]:
+                # A disc in another drive must never satisfy the open tray.
+                disc["out_of_turn"] = True
+                if disc["id"] in loading["queue"]:
+                    loading["queue"].remove(disc["id"])
+            disc.update(state="checking", job=job, label=label or "", evidence="", reason="", probe="", raw="",
+                        owner=owner)
+            self._save(db, state)
+            return state["id"], disc["id"], job
+
+    @contextmanager
+    def owned(self, token, states):
+        key, number, job = token
+        with self.update(key) as state:
+            disc = pick(state, number)
+            if disc["job"] != job or disc["state"] not in states:
+                raise ValueError("Stale drive assignment. Refresh Series.")
+            yield state, disc
+
+    def blocked(self, token, reason):
+        with self.owned(token, plan.BUSY) as (state, disc):
+            if state.get("loading") and state["loading"]["queue"][0] == disc["id"]:
+                state.pop("loading")
+            disc.update(state="blocked", reason=str(reason)[:750])
+
+    def retry(self, key, number, job):
+        with self.owned((key, number, job), {"blocked"}) as (state, disc):
+            if not state["active"]:
+                raise ValueError("Resume the session before retrying.")
+            disc.setdefault("attempts", []).append({k: disc.get(k) for k in ("job", "raw", "label", "probe", "reason")})
+            disc.update(state="insert", reason="", label="", evidence="", files=[], job=None, raw="", probe="",
+                        source="", needs_confirmation=False)
+
+    def begin_load(self, token):
+        with self.owned(token, {"checking"}) as (state, disc):
+            disc.update(batch.check_slot(state["title"], disc, [disc["label"]]))
+            if disc.pop("out_of_turn", False):
+                disc.update(needs_confirmation=True, source="prompt",
+                            evidence="A different tray was requested. Check the disc in this drive.")
+            if disc["needs_confirmation"]:
+                disc["state"] = "confirming"
+            else:
+                advance_loading(state, disc)
+            return disc["needs_confirmation"]
+
+    def load_pending(self, token):
+        key, number, job = token
+        with self._db() as db:
+            row = db.execute("SELECT data FROM batch WHERE id=? AND active", (key,)).fetchone()
+        if not row:
+            raise ValueError("Series session is no longer active.")
+        disc = pick(json.loads(row[0]), number)
+        if disc["job"] != job or disc["state"] not in {"checking", "confirming"}:
+            raise ValueError("Stale disc request.")
+        return disc["state"] == "confirming"
+
+    def confirm_load(self, key, request):
+        """Reject delayed replies from an old job or superseded bay prompt."""
+        token = key, request["disc"], request["job"]
+        with self.owned(token, {"confirming"}) as (state, disc):
+            if not state["active"] or any(disc[k] != request[k] for k in ("drive", "s", "d")):
+                raise ValueError("The requested disc changed. Refresh the drive list.")
+            batch.confirm_position(state, disc, request["position"])
+            advance_loading(state, disc)
+
+    def reserve_outputs(self, token, changes=None, owner=None):
+        valid = {"review"} if changes is not None else {"verifying"}
+        with self.owned(token, valid) as (state, disc):
+            if disc.get("needs_confirmation"):
+                raise ValueError("Confirm the disc in this bay before saving.")
+            files = plan.edit(state, disc, changes) if changes is not None else disc["files"]
+            names, episodes = plan.naming(state, disc, files)
+            for f, name in zip(files, names):
+                locked = disc.get("saved_names", {}).get(f["name"])
+                if locked and name != locked:
+                    raise ValueError(f"Previous save may have created {locked}. Retry with the same name.")
+            for other in state["discs"]:
+                if other is not disc and other["state"] in {"verified", "publishing"}:
+                    _, already = plan.naming(state, other, other["files"])
+                    if episodes & already:
+                        raise ValueError("Episode numbers overlap with another disc in this session.")
+            for f, target in zip(files, names):
+                f["target"] = target
+            disc.update(files=files, state="publishing", owner=owner)
+            return state, disc
+
+    def finish(self, token):
+        with self.owned(token, {"publishing"}) as (state, disc):
+            disc.pop("saved_names", None)
+            disc.pop("owner", None)
+            disc.update(state="verified", reason="")
+            plan.assign(state)

@@ -52,6 +52,11 @@ app.config['SQLALCHEMY_DATABASE_URI'] = sqlitefile
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 # We should really generate a key for each system
 app.config['SECRET_KEY'] = "Big secret key"  # TODO: make this random!
+app.config['ARM_GUIDED_DEV'] = os.getenv("ARM_GUIDED_DEV") == "1"
+if app.config['ARM_GUIDED_DEV']:
+    # Two ports on one host share a cookie namespace. Keep test logins separate.
+    app.config.update(SESSION_COOKIE_NAME="arm_series_dev_session",
+                      REMEMBER_COOKIE_NAME="arm_series_dev_remember", SECRET_KEY=os.urandom(32))
 # Set the global Flask Login state, set to True will ignore any @login_required
 app.config['LOGIN_DISABLED'] = cfg.arm_config['DISABLE_LOGIN']
 app.logger.debug(f"Disable Login: {cfg.arm_config['DISABLE_LOGIN']}")
@@ -72,6 +77,8 @@ from arm.ui.history.history import route_history  # noqa: E402,F811
 from arm.ui.jobs.jobs import route_jobs  # noqa: E402,F811
 from arm.ui.sendmovies.sendmovies import route_sendmovies  # noqa: E402,F811
 from arm.ui.notifications.notifications import route_notifications  # noqa: E402,F811
+from arm.ui.series import route_series  # noqa: E402,F811
+app.register_blueprint(route_series)
 app.register_blueprint(route_settings)
 app.register_blueprint(route_logs)
 app.register_blueprint(route_auth)

@@ -87,7 +87,12 @@ for conf in $CONFS; do
   if [[ ! -f "${thisConf}" ]] ; then
     echo "Config not found! Creating config file: ${thisConf}"
     # Don't overwrite with defaults during reinstall
-    cp --no-clobber "/opt/arm/setup/${conf}" "${thisConf}"
+    if [[ "${ARM_GUIDED_DEV:-}" == 1 && "$conf" == arm.yaml ]]; then
+      /usr/bin/python3 /opt/arm/arm/series_guide/dev_profile.py
+      chown arm:arm "$thisConf"
+    else
+      cp --no-clobber "/opt/arm/setup/${conf}" "${thisConf}"
+    fi
   fi
 done
 

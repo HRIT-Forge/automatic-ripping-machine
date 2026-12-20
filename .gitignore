@@ -183,3 +183,7 @@ removed/*
 /installed
 
 arm.yaml
+
+# Generated offline Series walkthrough
+/ARM-Taxi-Drive-Preview.html
+*.env

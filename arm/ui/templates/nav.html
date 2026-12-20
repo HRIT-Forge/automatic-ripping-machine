@@ -11,6 +11,7 @@
         <nav class="navbar navbar-expand-md navbar-dark bg-primary justify-content-center fixed-top my-auto">
             <a class="navbar-brand" href="index.html">
                 <img src="{{ url_for('static', filename='img/arm40nw.png') }}" width="114" height="40" alt="">
+                {% if config.ARM_GUIDED_DEV %}<span class="badge badge-warning">SERIES DEV</span>{% endif %}
             </a>
             <button class="navbar-toggler" type="button" data-toggle="collapse" data-target="#navbarSupportedContent">
                 <span class="navbar-toggler-icon"></span>
@@ -19,6 +20,9 @@
                 <ul class="navbar-nav">
                     <li id="navhome" class="nav-item">
                         <a class="nav-link" href="index.html">Home</a>
+                    </li>
+                    <li id="navseries" class="nav-item">
+                        <a class="nav-link" href="{{ url_for('series.home') }}">Series</a>
                     </li>
                     <li id="navhistory" class="nav-item">
                         <a class="nav-link" href="history">History</a>

@@ -109,6 +109,11 @@ def check_fstab():
 
 def main():
     """main disc processing function"""
+    # Only a requested drive is intercepted. Capture the original volume label
+    # before title identification, duplicate matching or the manual wait.
+    from arm.series_guide import worker
+    if worker.run(job, cfg.arm_config):
+        return
     logging.info("Starting Disc identification")
     identify.identify(job)
 

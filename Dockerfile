@@ -61,8 +61,8 @@ RUN chmod +x /etc/my_init.d/*.sh
 
 
 ###########################################################
-# Final image pushed for use
-FROM base AS automatic-ripping-machine
+# Shared application files for the standard image and the Portainer test stack.
+FROM base AS arm-source
 
 # Copy over source code
 COPY . /opt/arm/
@@ -75,3 +75,16 @@ RUN git config --global --add safe.directory /opt/arm
 
 CMD ["/sbin/my_init"]
 WORKDIR /home/arm
+
+# Explicitly selected by compose.portainer-dev.yaml. A fresh Docker volume
+# inherits the directory's owner, which ARM checks before starting its UI.
+FROM arm-source AS guided-series-dev
+LABEL org.opencontainers.image.source="https://github.com/HRIT-Forge/automatic-ripping-machine" \
+      org.opencontainers.image.title="ARM Guided Series DEV"
+ENV ARM_GUIDED_DEV=1
+RUN install -d -m 0755 -o arm -g arm /home/arm /etc/arm/config && \
+    command -v ffprobe && test -s /opt/arm/arm/ui/templates/series.html && \
+    test -s /opt/arm/arm/ui/static/js/series.js && test -s /opt/arm/arm/series_guide/worker.py
+
+# Keep the original default image for normal builds.
+FROM arm-source AS automatic-ripping-machine

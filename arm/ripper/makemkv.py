@@ -666,7 +666,16 @@ def makemkv_mkv(job, rawpath):
     mode = utils.get_drive_mode(job.devpath)
     logging.info(f"Job running in {mode} mode")
     # Get track info form mkv rip
-    get_track_info(job.drive.mdisc, job)
+    have_tracks = get_track_info(job.drive.mdisc, job)
+    # A probe can report zero titles even though the next read succeeds.
+    # Retry only a completely empty probe, never one that has emitted rows.
+    if not have_tracks and job.config.SKIP_TRANSCODE and job.config.RIPMETHOD == "mkv":
+        logging.warning("No track information from %s. Retrying once in 5 seconds.", job.devpath)
+        sleep(5)
+        get_track_info(job.drive.mdisc, job)
+    if hasattr(job, "_series"):
+        from arm.series_guide.worker import preflight
+        preflight(job, rawpath, mode)
     # route to ripping functions.
     if job.config.MAINFEATURE:
         # Filesize first: extras can have more chapters than the film (#1832)
@@ -754,7 +763,8 @@ def makemkv(job):
             raise ValueError(message)
     logging.info(f"MakeMKV disc number: {job.drive.mdisc:d}")
     # get filesystem in order
-    rawpath = setup_rawpath(job, os.path.join(str(job.config.RAW_PATH), str(job.title)))
+    raw_title = job.title if not hasattr(job, "_series") else f"Series-{job.job_id}-{job._series['token'][0]}"
+    rawpath = setup_rawpath(job, os.path.join(str(job.config.RAW_PATH), str(raw_title)))
     logging.info(f"Processing files to: {rawpath}")
     # Rip BluRay
     if (job.config.RIPMETHOD in ("backup", "backup_dvd")) and job.disctype == "bluray":
@@ -778,6 +788,8 @@ def rip_mainfeature(job, track, rawpath):
         track: arm.models.track.Track
     """
     logging.info(f"Processing track#{track.track_number} as mainfeature. Length is {track.length}s")
+    # Job-local selection for post-processing. The probe may list many extras.
+    job._selected_mkv_names = [track.filename]
     filepathname = os.path.join(rawpath, track.filename)
     logging.info(f"Ripping track#{track.track_number} to {shlex.quote(filepathname)}")
     cmd = [
@@ -828,6 +840,7 @@ def process_single_tracks(job, rawpath, mode: str):
     # Rip the track if the user has set it to rip, or in auto mode and the time is good
 
     tracks_to_process = [track for track in job.tracks if track.process]
+    job._selected_mkv_names = [track.filename for track in tracks_to_process]
     process_index = 1
     for track in tracks_to_process:
         logging.info(f"Processing track #{process_index} of {len(tracks_to_process)}. "
@@ -875,21 +888,14 @@ def setup_rawpath(job, raw_path):
     """
 
     logging.info(f"Destination is {raw_path}")
-    if not os.path.exists(raw_path):
-        try:
-            os.makedirs(raw_path)
-        except OSError:
-            err = f"Couldn't create the base file path: {raw_path}. Probably a permissions error"
-            logging.error(err)
-    else:
-        logging.info(f"{raw_path} exists.  Adding timestamp.")
+    # Reserve the directory in one operation. Two drives can see the same
+    # title at the same time. Never continue in a folder we failed to create.
+    try:
+        os.makedirs(raw_path)
+    except FileExistsError:
         raw_path = os.path.join(str(job.config.RAW_PATH), f"{job.title}_{job.stage}")
-        logging.info(f"raw_path is {raw_path}")
-        try:
-            os.makedirs(raw_path)
-        except OSError:
-            err = f"Couldn't create the base file path: {raw_path}. Probably a permissions error"
-            raise OSError(err) from OSError
+        logging.info("Reserving alternate RAW folder %s", raw_path)
+        os.makedirs(raw_path)
     return raw_path
 
 
@@ -1014,6 +1020,21 @@ class TrackInfoProcessor:
         self._add_track()
 
     def _process_message(self, message):
+        if hasattr(self.job, "_series"):
+            ctx = self.job._series
+            if isinstance(message, TInfo) and not isinstance(message, SInfo):
+                item = ctx["titles"].setdefault(message.tid, dict(index=message.tid, src="", size=0))
+                if message.id == 24:
+                    item["src"] = message.value.strip().lower()
+                elif message.id == TrackID.DURATION:
+                    item["sec"] = convert_to_seconds(message.value.strip())
+                elif message.id == TrackID.FILESIZE:
+                    item["size"] = int(message.value.strip())
+                elif message.id == TrackID.FILENAME:
+                    item["name"] = message.value.strip('"')
+            elif type(message) is CInfo and message.id in (2, 30, 32) and message.value:
+                if message.id == 32 or "probe" not in ctx:
+                    ctx["probe"] = message.value
         if isinstance(message, (TInfo, SInfo)):
             self._handle_track_or_stream_info(message)
         elif isinstance(message, Titles):
@@ -1088,13 +1109,14 @@ def get_track_info(index, job):
         index: Makemkv disc index
         job: arm.models.job.Job
     Returns:
-        None
+        bool: whether the probe emitted any track information
 
     .. note:: For help with MakeMKV codes:
     https://github.com/automatic-ripping-machine/automatic-ripping-machine/wiki/MakeMKV-Codes
     """
     processor = TrackInfoProcessor(job, index)
     processor.process_messages()
+    return processor.track_id is not None
 
 
 def convert_to_seconds(hms_value):

@@ -212,6 +212,9 @@ dmypy.json
 cython_debug/
 
 # ARM-specific
+*.env
+**/*.env
+ARM-Taxi-Drive-Preview.html
 .github/
 .dockerignore
 .gitignore

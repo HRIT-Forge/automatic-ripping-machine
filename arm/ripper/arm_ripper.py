@@ -12,9 +12,19 @@ from pathlib import Path
 if find_spec("arm") is None:
     sys.path.append(str(Path(__file__).parents[2]))
 
-from arm.ripper import utils, makemkv, handbrake, ffmpeg  # noqa E402
+import arm.config.config as cfg  # noqa E402
+from arm.ripper import utils, makemkv, handbrake, ffmpeg, direct_mkv  # noqa E402
 from arm.ui import app, db, constants  # noqa E402
 from arm.models.job import JobState  # noqa E402
+
+
+def remove_empty_folder(path):
+    """Never recursively clean a reserved output folder. Another job may have used it."""
+    if cfg.arm_config["DELRAWFILES"]:
+        try:
+            os.rmdir(path)
+        except OSError as error:
+            logging.info("Leaving %s in place: %s", path, error)
 
 
 def rip_visual_media(have_dupes, job, logfile, protection):
@@ -74,18 +84,31 @@ def rip_visual_media(have_dupes, job, logfile, protection):
     # If ripped with MakeMKV remove the 'out' folder and set the raw as the output
     logging.debug(f"Transcode status: [{job.config.SKIP_TRANSCODE}] and MakeMKV Status: [{use_make_mkv}]")
     if job.config.SKIP_TRANSCODE and use_make_mkv:
-        utils.delete_raw_files([transcode_out_path])
+        remove_empty_folder(transcode_out_path)
         transcode_out_path = transcode_in_path
 
     # Update final path if user has set a custom/manual title
     logging.debug(f"Job title status: [{job.title_manual}]")
-    if job.title_manual:
-        # Remove the old final dir
-        utils.delete_raw_files([final_directory])
+    if job.title_manual and utils.fix_job_title(job) != job_title:
+        old_directory = final_directory
         job_title = utils.fix_job_title(job)
         final_directory = os.path.join(job.config.COMPLETED_PATH, type_sub_folder, job_title)
+        # A previous disc may have the corrected title. Reserve a fresh directory.
+        final_directory = utils.check_for_dupe_folder(False, final_directory, job)
+        utils.move_movie_poster(final_directory, old_directory)
+        remove_empty_folder(old_directory)
         # Update the job.path with the final directory
         utils.database_updater({'path': final_directory}, job)
+
+    # In direct MKV mode the raw files are the deliverables. Never pass this
+    # directory to recursive cleanup, even when there are track rows in the DB.
+    if job.config.SKIP_TRANSCODE and use_make_mkv and job.config.RIPMETHOD == "mkv":
+        direct_mkv.transfer(job, makemkv_out_path, final_directory, job_title)
+        utils.set_permissions(final_directory)
+        utils.scan_emby()
+        notify_exit(job)
+        logging.info("************* ARM processing complete *************")
+        return
 
     # Move to final folder
     all_moved = move_files_post(transcode_out_path, job)

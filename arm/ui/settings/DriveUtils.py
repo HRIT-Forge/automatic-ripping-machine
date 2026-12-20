@@ -14,6 +14,7 @@ import re
 import pyudev
 
 from arm.models import SystemDrives
+from arm.series_guide.dev_profile import profile
 from arm.ui import app, db
 
 
@@ -242,6 +243,7 @@ def drives_update(startup=False):
 
     # Update drive information:
     system_drives = sorted(drives_search())
+    _, saved_drives = profile()
     if len(system_drives) < 1:
         logging.error(f"We Cant find any system drives!. {system_drives}")
     for drive in system_drives:  # sorted by mount point
@@ -269,6 +271,9 @@ def drives_update(startup=False):
             app.logger.debug(msg, drive.serial_id, drive.mount)
             db_drive = SystemDrives()
             db_drive.name = drive.serial_id
+            saved = saved_drives.get(drive.mount)
+            if saved and saved["model"].casefold() in str(drive.model).casefold():
+                db_drive.name = saved["name"]
             db.session.add(db_drive)
         db_drive.update(drive)
         db.session.commit()  # needed to get drive_id for new entities

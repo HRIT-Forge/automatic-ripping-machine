@@ -1,0 +1,68 @@
+# Guided Series setup
+
+## Portainer development stack
+
+Use a Docker Standalone environment. In **Stacks → Add stack → Git repository**, choose a new stack named `arm-ripper-dev`. Set the source to `https://github.com/HRIT-Forge/automatic-ripping-machine.git`, select `refs/heads/feature/guided-series`, and enter `compose.portainer-dev.yaml` as the Compose path. Leave automatic updates off for manual testing. Use Compose v2 with local build support. The development target builds `hrit-forge/arm-ripper:guided-series-dev` from the selected checkout. Deploying a stack starts a container.
+
+Before the first deployment, optionally load the private environment file under **Environment variables**. It provides `ARM_DEV_PROFILE`, a Base64-encoded JSON sample of preferences and saved drives. Base64 is readable by stack administrators. Keep secrets and license keys out of this value and keep the file out of Git. The importer accepts selected settings on the first start only. Keep the development configuration volume for future changes. Set `ARM_DEV_PORT` to another free port if 8081 is occupied.
+
+Open the host on port 8081 and complete the new ARM login setup. Look for **SERIES DEV** in the navigation bar. The development app uses separate cookies and fresh, stack-specific Docker volumes for configuration, database, logs and media. It has no optical device mappings and runs without privileged mode. Saved bays appear offline and cannot accept jobs. These labels are suggestions for matching newly detected drives by device and model. Verify physical assignments before using a different hardware configuration. The production container can remain in its existing state. Do not attach production volumes or enable automatic hardware access in this stack.
+
+After a worker stops unexpectedly, restart the UI to return interrupted jobs to a retry or review state. A save that started writing pins the proposed filenames. Retry the same mapping after correcting a storage error. The original files are retained until the complete set passes verification. Mixed physical releases use each catalog disc's format to choose a compatible drive. If the catalog lacks that information, choose the media type when setting up the session.
+
+The offline Taxi walkthrough pairs eight DVD labels with simulated drives. It never contacts a drive, ARM, a catalog or an AI service. Clicking a reference opens the external source in your browser.
+
+## Try the eight-bay replay
+
+From the repository root, run `python3 -B preview/taxi_load.py`, then open `ARM-Taxi-Drive-Preview.html` locally. Choose **Use Taxi example**, select the 1978 release, review the suggested 17-disc inventory and choose drives. Keep all eight selected for this replay. Choose **Preview loading plan**, then **Simulate guided loading**. Select **Insert recorded disc** for each highlighted tray. **Read all 8 labels** is a shortcut for testing discs already in place.
+
+The six numbered labels match. Bay 3 and bay 8 both report `TAXI`. Confirm their requested positions with Enter or type an alternative like `S03D01`. Correcting a position exchanges the assignments for two pending slots. The original labels stay with the physical drives. **Later** keeps the question available on that bay.
+
+The proposed season counts are 3, 4, 4, 3 and 3. The sample covers the first eight positions. Confirm the remaining nine positions against the packaging. The preview uses the published episode totals to check the inventory. It contains no scanned episode titles.
+
+## One tray at a time
+
+The server uses the selected ARM drives and their configured names. With the selected trays empty, choose **Start guided loading**. ARM requests the first tray, waits for a disc in that drive, and checks the label. A matching label or an explicit confirmation releases the next tray. Another drive's insertion cannot advance this step. A correct tray alone cannot establish which disc you inserted.
+
+Keep the Series page visible. This guide covers the current group of waiting drives. Start another group when drives become free. **Stop guiding** ends automatic tray opening and leaves any open tray for you to close. Manual loading remains available. If the browser loses contact, check the current prompt and use **Open next tray** when available.
+
+The Linux server checks ARM availability and the optical device identity. It requests opening only after the drive reports an empty tray. A tray reported open needs no further command. If a drive cannot report a reliable status or ARM lacks permission, check that drive and load it manually. The controls never close a tray. ARM's normal post-rip ejection settings are independent.
+
+## How the server workflow differs
+
+1. **Find editions** sends the show name to TheDiscDb through GitHub, TVmaze and English Wikipedia. The other set details help rank candidates locally. **Plan manually** skips these lookups.
+2. A physical edition supplies disc and title information where available. Wikipedia provides reference links and explicit set totals when found. TVmaze supplies aired order. An aired episode number alone cannot identify a track. An incomplete title match stays in review.
+3. Enter disc counts by season when a physical edition is unavailable. Leave a count blank to exclude that season for now. A partial plan reserves only the selected discs. When episodes per disc vary, leave that estimate blank and supply the first episode at review time.
+4. Start the session with the selected bays empty. Keep the Series page open to see insertion prompts. The page checks status every 3.5 seconds while visible. A mismatched or incomplete label holds that job before the ripper starts. The default 30-minute timeout blocks that job for a retry. Other drives continue. An edit can use another pending disc in this session. A disc already being processed or saved cannot be claimed.
+
+An exact edition match must still pass the independent title and file checks. Confirming the disc position does not establish episode order.
+
+## Optional AI estimates
+
+AI is off by default and requires ARM login to be enabled. The initial implementation uses one server-owner OpenAI API key per installation. All signed-in users who have access to Series can use the configured billing account. Enable it only for trusted users. No user needs to paste a key into the Series page.
+
+For a future installation of the updated server code, mount a private, read-only file containing the key at `/run/secrets/arm_series_openai_key` inside the container. Make it readable by the ARM web process. Keep the source file out of the repository and backup archives. Set `ARM_SERIES_AI_ENABLED=1` on that container. The default model is `gpt-4.1-mini`. Override it with `ARM_SERIES_AI_MODEL` if the selected model supports the Responses API and structured output. Leave the flag unset to disable requests.
+
+In Inventory, enter the full set total and leave one or more season counts blank. **Review what will be sent** displays the title, year, total, season numbers, episode totals and entered counts. **Send for an estimate** makes one potentially billable request. The request uses `store=false`. Provider data retention policies still apply. The application excludes media, filenames, disc labels, paths and drive identifiers. Only **Fill blank counts** applies an estimate. Inconsistent totals and changes to entered counts are rejected.
+
+## Reference material
+
+- [Taxi home video releases](https://en.wikipedia.org/wiki/Taxi_(TV_series)#Home_media) and [season totals](https://en.wikipedia.org/wiki/List_of_Taxi_episodes)
+- [TheTVDB DVD order](https://www.thetvdb.com/series/taxi/allseasons/dvd) and [TVmaze aired order](https://www.tvmaze.com/shows/2218/taxi/episodes)
+- [Season 1 DVD review](https://sitcomsonline.com/taxiseason1dvdreview.html) and [Season 2 DVD catalog](https://catalog.freelibrary.org/Record/1808982)
+- [OpenAI key safety](https://help.openai.com/en/articles/5112595-best-practices-for-api-key-safety), [data controls](https://developers.openai.com/api/docs/guides/your-data) and [Docker secrets](https://docs.docker.com/compose/how-tos/use-secrets/)
+
+## Local checks
+
+Run from this directory. The provider tests mock external responses. They do not incur API charges.
+
+```bash
+python3 -B preview/taxi_load.py
+python3 -B tests/check_dev_profile.py
+python3 -B tests/check_direct_mkv.py
+python3 -B tests/check_series_batch.py
+python3 -B tests/check_series_services.py
+python3 -B tests/check_series_trays.py
+python3 -B tests/check_series_ui.py
+node tests/check_taxi_preview.js
+```

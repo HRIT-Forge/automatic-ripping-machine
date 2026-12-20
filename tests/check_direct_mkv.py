@@ -1,0 +1,352 @@
+"""Run in its own Python process. Only the standard library and ARM sources are needed."""
+from concurrent.futures import ThreadPoolExecutor
+from importlib.machinery import ModuleSpec
+import logging
+import os
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+from threading import Barrier
+from types import ModuleType, SimpleNamespace as NS
+import unittest
+from unittest.mock import MagicMock, patch
+
+ROOT = Path(__file__).resolve().parents[1]
+if __name__ != "__main__":
+    raise ImportError("Run this isolated check with python3 -B tests/check_direct_mkv.py")
+
+# Import the real ripper modules without initializing Flask, the database or optical hardware.
+for package in ("arm", "arm.ripper"):
+    module = ModuleType(package)
+    module.__spec__ = ModuleSpec(package, loader=None, is_package=True)
+    module.__path__ = [str(ROOT.joinpath(*package.split(".")))]
+    sys.modules[package] = module
+for name in ("bcrypt requests apprise psutil netifaces arm.config arm.config.config arm.ui arm.models "
+             "arm.ripper.ProcessHandler arm.ripper.apprise_bulk arm.ripper.handbrake arm.ripper.ffmpeg "
+             "arm.models.job arm.models.user arm.models.notifications arm.models.track "
+             "arm.models.system_drives").split():
+    sys.modules[name] = MagicMock()
+from arm.ripper import utils, arm_ripper, direct_mkv, makemkv  # noqa: E402
+
+logging.disable(logging.CRITICAL)
+utils.cfg.arm_config = {"DELRAWFILES": True, "ALLOW_DUPLICATES": True}
+utils.database_updater = lambda values, job: vars(job).update(values)
+for name in ("save_disc_poster", "notify", "scan_emby", "set_permissions"):
+    setattr(utils, name, MagicMock())
+
+
+class Tracks(list):
+    def filter_by(self, **filters):
+        return Tracks(t for t in self if all(getattr(t, k) == v for k, v in filters.items()))
+
+
+class DirectMKV(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.raw = self.root / "raw" / "Show"
+        self.raw.mkdir(parents=True)
+        self.final = self.root / "completed" / "tv" / "Show (2020)"
+        config = NS(TRANSCODE_PATH=str(self.root / "transcode"), COMPLETED_PATH=str(self.root / "completed"),
+                    RAW_PATH=str(self.root / "raw"), SKIP_TRANSCODE=True, NOTIFY_RIP=False, NOTIFY_TRANSCODE=False,
+                    MAINFEATURE=False, RIPMETHOD="mkv", EXTRAS_SUB="extras", DEST_EXT="mkv", MINLENGTH=1,
+                    MAXLENGTH=99999, MKV_ARGS="", LOGPATH=str(self.root))
+        self.job = NS(config=config, video_type="series", title="Show", title_manual=None, year="2020",
+                      hasnicetitle=True, disctype="bluray", devpath="/dev/sr0", status="active", drive=NS(mdisc=0),
+                      stage="123456", job_id=99, path=None, tracks=Tracks())
+        self.first = self.add_track("title_t00.mkv", b"first episode")
+        self.recursive = patch.object(utils, "delete_raw_files", side_effect=AssertionError("recursive cleanup"))
+        self.recursive.start()
+        self.addCleanup(self.recursive.stop)
+
+    def add_track(self, name, payload):
+        path = self.raw / name
+        path.write_bytes(payload)
+        self.job.tracks.append(NS(filename=name, ripped=True, source="MakeMKV", main_feature=False))
+        return path
+
+    def rip(self, before_transfer=None):
+        def disc(job):
+            if before_transfer:
+                before_transfer()
+            return str(self.raw)
+        with patch.object(makemkv, "makemkv", side_effect=disc):
+            arm_ripper.rip_visual_media(False, self.job, "test.log", 0)
+
+    def test_same_disk_series(self):
+        self.add_track("title_t01.mkv", b"second")
+        self.rip()
+        self.assertEqual((self.final / self.first.name).read_bytes(), b"first episode")
+        self.assertEqual((self.final / "title_t01.mkv").read_bytes(), b"second")
+        self.assertFalse(self.raw.exists())
+
+    def test_movie_and_extras(self):
+        self.job.video_type = "movie"
+        self.add_track("bonus.mkv", b"short")
+        self.rip()
+        final = Path(self.job.path)
+        self.assertEqual((final / "Show (2020).mkv").read_bytes(), b"first episode")
+        self.assertEqual((final / "extras" / "bonus.mkv").read_bytes(), b"short")
+
+    def test_empty_track_db_after_good_rip(self):
+        self.job.tracks.clear()
+        with self.assertRaisesRegex(utils.RipperException, "No tracks selected"):
+            self.rip()
+        self.assertEqual(self.first.read_bytes(), b"first episode")
+
+    def test_unlisted_episode_blocks_entire_job(self):
+        other = self.raw / "title_t01.mkv"
+        other.write_bytes(b"second")
+        with self.assertRaisesRegex(utils.RipperException, "Unlisted"):
+            self.rip()
+        self.assertTrue(self.first.is_file() and other.is_file())
+        self.assertEqual(list(self.final.iterdir()), [])
+
+    def test_wrong_episode_is_never_substituted(self):
+        other = self.first.rename(self.raw / "title_t01.mkv")
+        with self.assertRaisesRegex(utils.RipperException, "Missing MKVs"):
+            self.rip()
+        self.assertEqual(other.read_bytes(), b"first episode")
+
+    def test_invalid_or_missing_names(self):
+        self.final.mkdir(parents=True)
+        for name in (None, "", "  ", "../title_t00.mkv", "broken.mp4"):
+            with self.subTest(name=name), self.assertRaisesRegex(utils.RipperException, "invalid MKV"):
+                self.job.tracks[0].filename = name
+                direct_mkv.transfer(self.job, self.raw, self.final, "Show (2020)")
+        self.assertTrue(self.first.is_file())
+
+    def test_duplicate_track_name(self):
+        self.job.tracks.append(self.job.tracks[0])
+        with self.assertRaisesRegex(utils.RipperException, "Duplicate"):
+            self.rip()
+        self.assertTrue(self.first.is_file())
+
+    def test_manual_selection_does_not_require_unselected_files(self):
+        self.job.tracks.append(NS(filename="unselected.mkv", ripped=True, process=False))
+        self.job.tracks[0].process = True
+        self.job.tracks[0].track_number = "0"
+        self.job.tracks[0].length = 2500
+        self.job.no_of_titles = 2
+        with patch.object(makemkv, "run", return_value=iter(())), \
+             patch.object(makemkv, "progress_log", return_value=str(self.root / "progress")):
+            makemkv.process_single_tracks(self.job, str(self.raw), "manual")
+        self.rip()
+        self.assertEqual((self.final / self.first.name).read_bytes(), b"first episode")
+
+    def test_destination_vanishes_before_verification(self):
+        def publish(src, dst, allow_link):
+            dst.write_bytes(src.read_bytes())
+            if src.name == "title_t01.mkv":
+                (self.final / self.first.name).unlink()
+        other = self.add_track("title_t01.mkv", b"second")
+        with patch.object(direct_mkv, "_publish", publish), self.assertRaises(utils.RipperException):
+            self.rip()
+        self.assertEqual(self.first.read_bytes(), b"first episode")
+        self.assertEqual(other.read_bytes(), b"second")
+
+    def test_zero_length_file(self):
+        self.first.write_bytes(b"")
+        with self.assertRaises(utils.RipperException):
+            self.rip()
+        self.assertTrue(self.first.is_file())
+
+    def test_collision(self):
+        dest = self.final / self.first.name
+        with self.assertRaises(utils.RipperException):
+            self.rip(lambda: dest.write_bytes(b"earlier disc"))
+        self.assertEqual(dest.read_bytes(), b"earlier disc")
+        self.assertEqual(self.first.read_bytes(), b"first episode")
+
+    def test_late_collision(self):
+        dest = self.final / self.first.name
+
+        def competing_job(src, path):
+            path.write_bytes(b"other job")
+            raise FileExistsError(str(path))
+        with patch.object(os, "link", competing_job), self.assertRaises(utils.RipperException):
+            self.rip()
+        self.assertEqual(dest.read_bytes(), b"other job")
+        self.assertEqual(self.first.read_bytes(), b"first episode")
+
+    def test_disk_full_on_second_track(self):
+        second = self.add_track("title_t01.mkv", b"second")
+        with patch.object(os, "link", side_effect=OSError("different mount")), \
+             patch.object(os, "fsync", side_effect=[None, OSError("disk full")]), \
+             self.assertRaisesRegex(utils.RipperException, "disk full"):
+            self.rip()
+        self.assertEqual(self.first.read_bytes(), b"first episode")
+        self.assertEqual(second.read_bytes(), b"second")
+        self.assertFalse((self.final / second.name).exists())
+
+    def test_copy_fallback(self):
+        with patch.object(os, "link", side_effect=OSError("different mount")):
+            self.rip()
+        self.assertEqual((self.final / self.first.name).read_bytes(), b"first episode")
+        self.assertFalse(self.raw.exists())
+
+    def test_corruption_same_size(self):
+        def corrupt(fd):
+            os.lseek(fd, 0, os.SEEK_SET)
+            os.write(fd, b"X")
+        with patch.object(os, "link", side_effect=OSError("different mount")), \
+             patch.object(os, "fsync", corrupt), self.assertRaisesRegex(utils.RipperException, "verification failed"):
+            self.rip()
+        self.assertEqual(self.first.read_bytes(), b"first episode")
+        self.assertFalse((self.final / self.first.name).exists())
+
+    def test_delraw_disabled_keeps_independent_copy(self):
+        with patch.dict(utils.cfg.arm_config, DELRAWFILES=False):
+            self.rip()
+        (self.final / self.first.name).write_bytes(b"changed")
+        self.assertEqual(self.first.read_bytes(), b"first episode")
+
+    def test_sidecar_survives(self):
+        other = self.raw / "unrelated.txt"
+        other.write_bytes(b"notes")
+        self.rip()
+        self.assertEqual(other.read_bytes(), b"notes")
+
+    def test_manual_title_supplied_before_start(self):
+        self.final.mkdir(parents=True)
+        (self.final / self.first.name).write_bytes(b"earlier disc")
+        self.job.title_manual = "Show"
+        self.rip()
+        self.assertEqual((self.final / self.first.name).read_bytes(), b"earlier disc")
+        self.assertEqual((Path(self.job.path) / self.first.name).read_bytes(), b"first episode")
+
+    def test_late_title_and_nonempty_old_directory(self):
+        self.final.mkdir(parents=True)
+        (self.final / self.first.name).write_bytes(b"earlier disc")
+        self.job.title = "Unknown"
+
+        def rename():
+            (Path(self.job.path) / "preserve.txt").write_bytes(b"keep")
+            self.job.title_manual = "Show"
+        self.rip(rename)
+        self.assertEqual((self.final / self.first.name).read_bytes(), b"earlier disc")
+        self.assertEqual((self.final.parent / "Unknown (2020)" / "preserve.txt").read_bytes(), b"keep")
+        self.assertEqual((Path(self.job.path) / self.first.name).read_bytes(), b"first episode")
+
+    def test_eight_drives_same_title(self):
+        count = 8
+        barrier = Barrier(count)
+
+        def reserve(n):
+            job = NS(config=self.job.config, title="Same", stage=str(n))
+            barrier.wait(timeout=10)
+            return makemkv.setup_rawpath(job, str(self.raw.parent / job.title))
+        with ThreadPoolExecutor(max_workers=count) as executor:
+            paths = list(executor.map(reserve, range(count)))
+        self.assertEqual(len(set(paths)), count)
+        self.assertTrue(all(Path(p).is_dir() for p in paths))
+
+    def test_raw_reservation_failure_stops_rip(self):
+        with patch.object(os, "makedirs", side_effect=PermissionError("access denied")), \
+             self.assertRaises(PermissionError):
+            makemkv.setup_rawpath(self.job, str(self.raw.parent / "new"))
+
+    def test_partial_series_save_pins_names_and_retries_without_duplicates(self):
+        from arm.series_guide import planning, worker
+        from arm.series_guide.store import Store
+
+        store = Store(self.root / "arm.db")
+        opts = dict(title="Show", year=2020, drives=["/dev/sr0"], seasons=[dict(s=1, count=1)])
+        store.start(planning.make_session(opts, dict(provider="manual"), opts["drives"]))
+        token = store.claim("/dev/sr0", 1, "Show_S1D1")
+        store.begin_load(token)
+        second = self.add_track("next.mkv", b"second episode")
+        rows = [dict(name=f.name, index=i, s=1, a=i, b=i, title="", stamp=list(direct_mkv._stamp(f)))
+                for i, f in enumerate((self.first, second), 1)]
+        with store.owned(token, {"checking"}) as (_, disc):
+            disc.update(state="review", raw=str(self.raw), files=rows)
+        config = dict(vars(self.job.config), DELRAWFILES=True)
+        Path(config["COMPLETED_PATH"]).mkdir()
+        publish = direct_mkv._publish
+
+        def fail_second(src, dst, delete):
+            if src == second:
+                raise OSError("disk full")
+            publish(src, dst, delete)
+
+        with patch.object(direct_mkv, "_publish", fail_second), self.assertRaisesRegex(OSError, "disk full"):
+            worker.publish(store, token, config, rows)
+        self.assertTrue(self.first.exists() and second.exists())
+        changed = [dict(row, a=row["a"]+2, b=row["b"]+2) for row in rows]
+        with self.assertRaisesRegex(ValueError, "same name"):
+            worker.publish(store, token, config, changed)
+        worker.publish(store, token, config, rows)
+        self.assertEqual({p.name for p in self.final.iterdir()}, {"Show-S01E01.mkv", "Show-S01E02.mkv"})
+        self.assertEqual(store.view()[0]["discs"][0]["state"], "verified")
+
+    def test_eight_series_drives_and_one_retry(self):
+        from arm.series_guide import planning, worker
+        from arm.series_guide.store import Store
+
+        drives = [f"/dev/sr{i}" for i in range(8)]
+        dbfile = self.root / "arm.db"
+        store = Store(dbfile)
+        options = dict(title="Signal Ridge", drives=drives, seasons=[dict(s=1, count=9)])
+        session = store.start(planning.make_session(options, dict(provider="manual"), drives))
+        barrier = Barrier(len(drives))
+
+        def claim(i):
+            barrier.wait(timeout=10)
+            return Store(dbfile).claim(drives[i], 100+i, f"S01D{(i+1 if i != 7 else 1):02}")
+
+        with ThreadPoolExecutor(max_workers=len(drives)) as executor:
+            tokens = list(executor.map(claim, range(len(drives))))
+        self.assertEqual([t[1] for t in tokens], list(range(1, 9)))
+        with self.assertRaises(ValueError):
+            store.claim(drives[7], 999, "S01D08")
+        job = NS(config=self.job.config, _series=dict(store=store, token=tokens[7], titles={}))
+        with self.assertRaisesRegex(ValueError, "conflicts") as exc:
+            worker.preflight(job, self.raw, "auto")
+        store.blocked(tokens[7], exc.exception)
+        store.retry(*tokens[7])
+        retry = store.claim(drives[7], 108, "8")
+        self.assertEqual(retry[:2], tokens[7][:2])
+        with self.assertRaisesRegex(ValueError, "Stale"):
+            store.blocked(tokens[7], "late failure")
+        current, _ = store.view(session["id"])
+        self.assertEqual([d["job"] for d in current["discs"]], [*range(100, 107), 108, None])
+        self.assertEqual(current["discs"][-1]["state"], "queued")
+        self.assertIsNone(store.claim("/dev/sr8", 109, "MOVIE"))
+
+    def exercise_probe(self, attempts):
+        self.job.tracks.clear()
+
+        def add(job, no, seconds, aspect, fps, main, source, name, *extra):
+            job.tracks.append(NS(filename=name, ripped=True, source=source))
+        with patch.object(makemkv, "makemkv_info", side_effect=attempts) as probe, \
+             patch.object(makemkv, "sleep") as pause, patch.object(utils, "put_track", side_effect=add), \
+             patch.object(utils, "get_drive_mode", return_value="auto"), \
+             patch.object(makemkv, "run", return_value=iter(())) as rip:
+            makemkv.makemkv_mkv(self.job, str(self.raw))
+        self.assertEqual(probe.call_count, len(attempts))
+        self.assertEqual(pause.call_count, len(attempts) - 1)
+        self.assertEqual(rip.call_count, 1)
+
+    def test_empty_probe_then_success(self):
+        ok = [makemkv.parse_line(row)[1] for row in
+              ("TCOUNT:1", 'TINFO:0,9,0,"0:42:30"', 'TINFO:0,27,0,"title_t00.mkv"')]
+        self.exercise_probe([[makemkv.Titles(0)], ok])
+        self.assertEqual(len(self.job.tracks), 1)
+        self.rip()
+        self.assertEqual((self.final / self.first.name).read_bytes(), b"first episode")
+
+    def test_two_empty_probes_then_good_rip(self):
+        self.exercise_probe([[makemkv.Titles(0)], [makemkv.Titles(0)]])
+        with self.assertRaisesRegex(utils.RipperException, "Originals kept"):
+            self.rip()
+        self.assertEqual(self.first.read_bytes(), b"first episode")
+
+    def test_first_probe_has_data_no_retry(self):
+        ok = [makemkv.parse_line(row)[1] for row in
+              ("TCOUNT:1", 'TINFO:0,9,0,"0:42:30"', 'TINFO:0,27,0,"title_t00.mkv"')]
+        self.exercise_probe([ok])
+        self.assertEqual(len(self.job.tracks), 1)
+
+
+unittest.main()
