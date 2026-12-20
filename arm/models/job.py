@@ -10,7 +10,7 @@ from datetime import datetime as dt
 from prettytable import PrettyTable
 from sqlalchemy.ext.hybrid import hybrid_property
 
-from arm.ripper import music_brainz
+from arm.ripper import media_info, music_brainz
 from arm.ui import db
 import arm.config.config as cfg
 
@@ -193,22 +193,11 @@ class Job(db.Model):
         """Parse udev for properties of current disc"""
         context = pyudev.Context()
         device = pyudev.Devices.from_device_file(context, self.devpath)
-        self.disctype = "unknown"
-
         for key, value in device.items():
             logging.debug(f"pyudev: {key}: {value}")
-            if key == "ID_FS_LABEL":
-                self.label = value
-                if value == "iso9660":
-                    self.disctype = "data"
-            elif key == "ID_CDROM_MEDIA_BD":
-                self.disctype = "bluray"
-            elif key == "ID_CDROM_MEDIA_DVD":
-                self.disctype = "dvd"
-            elif key == "ID_CDROM_MEDIA_TRACK_COUNT_AUDIO":
-                self.disctype = "music"
-            else:
-                continue
+        # A mapped drive may be ready before the container's udev database
+        # contains media properties. Probe the current disc, not its capabilities.
+        self.disctype, self.label = media_info.identify(self.devpath, dict(device.items()))
 
     def get_pid(self):
         """
