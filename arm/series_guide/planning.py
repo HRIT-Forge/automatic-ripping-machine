@@ -129,7 +129,7 @@ def make_session(options, pack, available, bd_drives=None):
     return state
 
 
-BUSY = {"confirming", "checking", "ripping", "verifying", "publishing"}
+BUSY = {"replacing", "confirming", "checking", "ripping", "verifying", "publishing"}
 
 
 def assign(state):

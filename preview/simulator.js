@@ -133,6 +133,10 @@ window.armSeriesDemo=async(op,p)=>{
   }
   active.loaded=true;
  }
+ if(op==='replace_disc'){
+  if(!d||d.state!=='confirming'||p.drive!==d.drive||p.job!==d.job||p.s!==d.s||p.d!==d.d)throw Error('The requested disc changed.');
+  Object.assign(d,{state:'insert',label:'',job:null,evidence:'',reason:'Insert the replacement disc in this bay.',needs_confirmation:false});
+ }
  if(op==='confirm_load'){
   if(!d||d.state!=='confirming'||p.drive!==d.drive||p.job!==d.job||p.s!==d.s||p.d!==d.d)throw Error('The requested disc changed.');
   const pos=p.position.match(/^\s*(?:season|s)\s*([0-9]{1,3})\s*[,._ -]?\s*(?:disc|disk|d)\s*([0-9]{1,3})\s*$/i);

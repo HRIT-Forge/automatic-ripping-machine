@@ -66,3 +66,9 @@ python3 -B tests/check_series_trays.py
 python3 -B tests/check_series_ui.py
 node tests/check_taxi_preview.js
 ```
+
+For a mismatched or unlabeled disc, choose **Eject and replace disc** in its confirmation dialog. The waiting worker cancels that attempt and opens only that bay. The season/disc assignment and guided-loading position stay reserved for the replacement. A stale dialog cannot eject a newer job. If ejection fails, check the bay and use **Request this disc again**.
+
+The Series detail panel shows output progress per track/episode: waiting, output started with bytes written, awaiting verification, verified awaiting save, and saved/verified. File existence does not mean a successful copy. Output sizes are observations, not percentages; proposed episode names remain subject to the usual mapping review.
+
+Active Rips displays each drive's configured name and description alongside its device path. Job actions wrap horizontally along the bottom of each card.

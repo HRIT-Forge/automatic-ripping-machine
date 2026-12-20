@@ -32,7 +32,7 @@ class SeriesViews(unittest.TestCase):
     def setUp(self):
         self.views = load_views()
         self.views.cfg.arm_config = dict(SKIP_TRANSCODE=True, RIPMETHOD="mkv", MAINFEATURE=False,
-                                         MAXLENGTH=99999, DISABLE_LOGIN=False)
+                                         MAXLENGTH=99999, DISABLE_LOGIN=False, RAW_PATH="/test/raw/")
         self.drives = self.views.SystemDrives.query.order_by.return_value.all
 
     def test_inventory_uses_configured_names_and_mounts(self):

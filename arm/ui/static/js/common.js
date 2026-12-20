@@ -28,26 +28,24 @@ function getRipperName(job, idsplit) {
     return ripperName;
 }
 
+function escapeJobText(value) {
+    return String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function deviceLabel(job) {
+    return [job.device_name, job.device_description, job.devpath]
+        .filter((value, index, values) => value && value !== 'None' && values.indexOf(value) === index).join(' · ');
+}
+
 function addJobItem(job, authenticated) {
-    // Local server or remote
     const idsplit = job.job_id.split("_");
-    console.log(`${idsplit[1]} - ${idsplit[0]}`)
-    //Start creating the card with job id and header title
-    let x = `<div class="col-md-4" id="jobId${job.job_id}"><div class="card m-3  mx-auto" style="min-height: 420px;">`;
-    x += `<div class="card-header row no-gutters justify-content-center"><strong id="jobId${job.job_id}_header">${titleManual(job)}</strong></div>`;
-    // Main holder for the 3 sections of info - includes 1 section (Poster img)
-    // We need to check if idsplit is undefined, database page doesn't have splitid's
-    if (idsplit[1] === undefined) {
-        x += `<div class="row no-gutters"><div class="col-lg-4"><a href="/jobdetail?job_id=${job.job_id}">${posterCheck(job)}</a></div>`;
-    } else {
-        x += `<div class="row no-gutters"><div class="col-lg-4"><a href="${job.server_url}/jobdetail?job_id=${idsplit[1]}">${posterCheck(job)}</a></div>`;
-    }
-    // Section 2 (Middle)  Contains Job info (status, type, device, start time, progress)
-    x += buildMiddleSection(job);
-    x += buildRightSection(job, idsplit, authenticated);
-    // Close Job.card
-    x += "</div></div></div></div></div></div></div>";
-    return x;
+    const detailUrl = idsplit[1] === undefined ? `/jobdetail?job_id=${job.job_id}` :
+        `${job.server_url}/jobdetail?job_id=${idsplit[1]}`;
+    return `<div class="col-12 col-xl-6 d-flex" id="jobId${job.job_id}"><article class="card rip-card w-100 mb-4">
+        <div class="card-header"><strong id="jobId${job.job_id}_header">${escapeJobText(titleManual(job))}</strong></div>
+        <div class="rip-card-content"><a class="rip-poster" href="${detailUrl}">${posterCheck(job)}</a>
+        ${buildMiddleSection(job)}${buildRightSection(job, idsplit)}</div>
+        ${buildJobActions(job, idsplit, authenticated)}</article></div>`;
 }
 
 function transcodingCheck(job) {
@@ -81,9 +79,9 @@ function transcodingCheck(job) {
 function musicCheck(job, idsplit) {
     let x = "";
     if (job.video_type !== "Music") {
-        x = `<a href="titlesearch?job_id=${idsplit[1]}" class="btn btn-primary">Title Search</a>
-             <a href="customTitle?job_id=${idsplit[1]}" class="btn btn-primary">Custom Title</a>
-             <a href="changeparams?config_id=${idsplit[1]}" class="btn btn-primary">Edit Settings</a>`;
+        x = `<a href="titlesearch?job_id=${idsplit[1]}" class="btn btn-outline-primary btn-sm">Title Search</a>
+             <a href="customTitle?job_id=${idsplit[1]}" class="btn btn-outline-primary btn-sm">Custom Title</a>
+             <a href="changeparams?config_id=${idsplit[1]}" class="btn btn-outline-primary btn-sm">Edit Settings</a>`;
     }
     return x;
 }
@@ -116,17 +114,17 @@ function titleManual(job) {
 
 function buildMiddleSection(job) {
     let x;
-    x = "<div class=\"col-lg-4\"><div class=\"card-body px-1 py-1\">";
+    x = "<div class=\"rip-details\">";
     x += `<div id="jobId${job.job_id}_year"><strong>Year: </strong>${job.year}</div>`;
     x += `<div id="jobId${job.job_id}_video_type"><strong>Type: </strong>${job.video_type}</div>`;
-    x += `<div id="jobId${job.job_id}_devpath"><strong>Device: </strong>${job.devpath}</div>`;
-    x += `<div><strong>Status: </strong><img id="jobId${job.job_id}_status" 
+    x += `<div id="jobId${job.job_id}_devpath"><strong>Device: </strong>${escapeJobText(deviceLabel(job))}</div>`;
+    x += `<div><strong>Status: </strong><img id="jobId${job.job_id}_status"
                                src="static/img/${job.status}.png" height="20px" alt="${job.status}" title="${job.status}"></div>`;
-    x += `<div id="jobId${job.job_id}_progress_section">${transcodingCheck(job)}</div></div></div>`;
+    x += `<div id="jobId${job.job_id}_progress_section">${transcodingCheck(job)}</div></div>`;
     return x;
 }
 
-function buildRightSection(job, idsplit, authenticated) {
+function buildRightSection(job, idsplit) {
     let x;
     // idsplit[1] should only be undefined on the /database page
     if (idsplit[1] === undefined) {
@@ -137,27 +135,29 @@ function buildRightSection(job, idsplit, authenticated) {
         console.log(`idsplit ${idsplit[0]} - ${idsplit[1]}`);
     }
     // Section 3 (Right Top) Contains Config.values
-    x = "<div class=\"col-lg-4\"><div class=\"card-body px-1 py-1\">";
+    x = "<div class=\"rip-details\">";
     x += `<div id="jobId${job.job_id}_RIPPER"><strong>Ripper: </strong>${getRipperName(job, idsplit)}</div>`;
     x += `<div id="jobId${job.job_id}_RIPMETHOD"><strong>Rip Method: </strong>${job.config.RIPMETHOD}</div>`;
     x += `<div id="jobId${job.job_id}_MAINFEATURE"><strong>Main Feature: </strong>${job.config.MAINFEATURE}</div>`;
     x += `<div id="jobId${job.job_id}_MINLENGTH"><strong>Min Length: </strong>${job.config.MINLENGTH}</div>`;
     x += `<div id="jobId${job.job_id}_MAXLENGTH"><strong>Max Length: </strong>${job.config.MAXLENGTH}</div>`;
     x += "</div>";
-    // Section 3 (Right Bottom) Contains Buttons for arm json api
-    // Only show when authenticated
-    x += `<div class="card-body px-2 py-1">`;
+    return x;
+}
+
+function buildJobActions(job, idsplit, authenticated) {
+    if (idsplit[1] === undefined) idsplit = ['0', job.job_id];
+    let x = '';
     if (authenticated === true) {
-        x += `<div class="btn-group-vertical" role="group" aria-label="buttons" ${idsplit[0] !== "0" ? "style=\"display: none;\"" : ""}>
-              <button type="button" class="btn btn-primary" data-toggle="modal" data-target="#exampleModal" data-type="abandon" data-jobid="${idsplit[1]}" 
+        x += `<div class="card-footer rip-actions" role="group" aria-label="Job actions" ${idsplit[0] !== "0" ? "style=\"display: none;\"" : ""}>
+              <button type="button" class="btn btn-outline-danger btn-sm" data-toggle="modal" data-target="#exampleModal" data-type="abandon" data-jobid="${idsplit[1]}"
               data-href="json?job=${idsplit[1]}&mode=abandon">Abandon Job</button>
-              <a href="logs?logfile=${job.logfile}&mode=full" class="btn btn-primary">View logfile</a>`;
+              <a href="logs?logfile=${job.logfile}&mode=full" class="btn btn-outline-primary btn-sm">View logfile</a>`;
         x += musicCheck(job, idsplit);
-        x += `<button type="button" class="btn btn-primary" data-toggle="modal" data-target="#exampleModal" data-type="fixperms" 
+        x += `<button type="button" class="btn btn-outline-primary btn-sm" data-toggle="modal" data-target="#exampleModal" data-type="fixperms"
               data-jobid="${idsplit[1]}" data-href="json?mode=fixperms&job=${idsplit[1]}">Fix Permissions</button>`;
         x += `</div>`;
     }
-    x += `</div>`;
     return x;
 }
 

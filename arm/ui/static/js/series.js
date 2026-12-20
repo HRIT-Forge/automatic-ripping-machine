@@ -20,7 +20,7 @@ const drive = path => {
 };
 const duration = n => n ? Math.floor(n/60)+':'+pad(n%60) : '—';
 const discName = d => 'Season '+d.s+' · Disc '+d.d;
-const status = {insert:'Insert disc',confirming:'Confirm disc',checking:'Checking',ripping:'Ripping',verifying:'Verifying',publishing:'Saving',review:'Review',blocked:'Check disc',verified:'Verified',queued:'Queued',idle:'Available'};
+const status = {insert:'Insert disc',confirming:'Confirm disc',replacing:'Ejecting disc',checking:'Checking',ripping:'Ripping',verifying:'Verifying',publishing:'Saving',review:'Review',blocked:'Check disc',verified:'Verified',queued:'Queued',idle:'Available'};
 const tag = state => '<span class="tag '+state+'"><i class="dot"></i>'+status[state]+'</span>';
 const btn = (action,label,cls='',attr='') => '<button type="button" class="'+cls+'" data-action="'+action+'" '+attr+'>'+label+'</button>';
 const field = (label,name,v,min=0,max=9999) => '<label>'+label+'<input name="'+name+'" type="number" min="'+min+'" max="'+max+'" required value="'+h(v)+'"></label>';
@@ -29,7 +29,7 @@ const mapping = f => f.unresolved?'':f.a?String(f.a)+(f.b>f.a?'-'+f.b:''):'X';
 let data = {history:[],drives:[]}, active = null, selected = 0, page = 'board', timer, busy = false;
 let pack, packKey, dirty = false, last = '', inFlight = 0;
 const current = () => active?.discs.find(d=>d.id===selected);
-const tracked = d => ['insert','confirming','checking','ripping','verifying','publishing','blocked'].includes(d.state);
+const tracked = d => ['insert','confirming','replacing','checking','ripping','verifying','publishing','blocked'].includes(d.state);
 function message(text,error=false){
  const alert = $('#alert');alert.textContent=text;alert.hidden=false;alert.className=error?'error':'';
  clearTimeout(timer);timer=setTimeout(()=>alert.hidden=true,error?9000:3800);
@@ -270,7 +270,7 @@ function nextPrompt(requested){
   '<div class="fields"><label>Season and disc<input name="position" required maxlength="80" autocomplete="off" value="'+expected+'"></label></div>'+
   '<small>Edit the assignment or press Enter to confirm. Other drives can continue.'+(demo?'':' Unanswered requests time out after 30 minutes by default.')+'</small>'+
   '<p role="alert" id="confirm-error" hidden></p>'+
-  '<div class="actions">'+btn('close','Later','quiet')+'<button type="submit" class="primary">Confirm</button></div>'+
+  '<div class="actions">'+btn('close','Later','quiet')+btn('replaceDisc','Eject and replace disc','quiet')+'<button type="submit" class="primary">Confirm</button></div>'+
   (gaps.length>1?'<small>'+gaps.length+' bays need confirmation</small>':'')+'</form>');
  const input=$('#confirm-disc input');input.focus();input.select();
 }
@@ -402,6 +402,7 @@ function detail(){
  (list.length?'<div class="tablehead"><span>Length</span><span>'+(d.files.length?'Track & output':'Expected titles')+'</span><span style="text-align:right">Episode</span></div>'+
  list.map((f,i)=>'<div class="trackrow" data-i="'+i+'"><span class="duration">'+duration(f.sec)+'</span><div><b id="title'+i+'">'+h(f.title||f.name||'Title '+(i+1))+'</b>'+
  (d.files.length?'<small id="target'+i+'">'+h(f.target||filename(d,f))+'</small>':'')+
+ episodeProgress(d,f)+
  (review?'<input aria-label="Extra name '+(i+1)+'" class="etitle" placeholder="Featurette title" '+(f.a||f.unresolved?'hidden':'')+' value="'+h(f.a?'':f.title)+'">':'')+'</div>'+
  (review?'<input aria-label="Episode or extra for track '+(i+1)+'" class="mapping" maxlength="9" placeholder="?" aria-invalid="'+!!f.unresolved+'" value="'+mapping(f)+'">':'<span class="ep">'+h(number(f))+'</span>')+'</div>').join(''):
  '<p class="blank">The episode list will appear after ARM reads this disc. '+(d.first_unknown?'Choose the first episode during review.':'Suggested numbering starts at E'+pad(d.first)+'.')+'</p>')+
@@ -411,6 +412,11 @@ function detail(){
  (d.attempts?.length?'<details class="scan"><summary>Earlier attempts</summary>'+d.attempts.map(x=>'<p class="sub">'+h([x.label,x.probe,x.reason,x.raw].filter(Boolean).join(' · '))+'</p>').join('')+'</details>':'')+
  '<div class="folder">'+h(data.root+active.folder+'/')+'</div>'+
  (review?'<div class="actions"><small>'+list.length+' files · One approval</small>'+btn('approve','Approve disc & save','primary')+'</div>':'');
+}
+function episodeProgress(d,f){
+ const p=f.progress||{stage:d.state==='verified'?'Saved & verified':'Waiting for scan',bytes:null};
+ const size=p.bytes==null?'': ' · '+(p.bytes/1048576).toLocaleString(undefined,{maximumFractionDigits:1})+' MiB written';
+ return '<small class="episode-progress '+(d.state==='verified'?'done':'')+'">'+h(p.stage+size)+'</small>';
 }
 function filename(d,f){
  if(f.unresolved)return 'Assign an episode, range or X for an extra';
@@ -535,6 +541,15 @@ document.addEventListener('click',event=>{
   case 'select':{
    const n=action==='review'?active.discs.find(x=>x.state==='review').id:Number(target.dataset.disc);
    if(n){dirty=false;selected=n;board();if(innerWidth<775)$('#detail').scrollIntoView({behavior:'smooth'});}break;}
+  case 'replaceDisc':{
+   if(!promptDisc)break;
+   try{
+    const result=await api('replace_disc',{...promptDisc});
+    promptDisc=null;modal.close();
+    applyLoadingResult(result);
+    message('Ejecting the disc. Insert its replacement in the same bay; the assignment stays the same.');
+   }catch(err){const error=$('#confirm-error');error.hidden=false;error.textContent=err.message;}
+   break;}
   case 'confirmLoad':nextPrompt(disc);break;
   case 'renumber':{
    if(!disc.first_unknown&&$$('.mapping').some(input=>!input.value.trim()))throw Error('Identify the blank tracks before renumbering.');

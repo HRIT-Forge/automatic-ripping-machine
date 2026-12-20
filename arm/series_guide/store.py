@@ -9,6 +9,10 @@ import time
 from . import batch, planning as plan, tray
 
 
+class ReplacementRequested(Exception):
+    """The waiting worker must eject this rejected disc without processing it."""
+
+
 def pick(state, number):
     index = plan.integer(number, 1, len(state["discs"])) - 1
     return state["discs"][index]
@@ -227,9 +231,27 @@ class Store:
         if not row:
             raise ValueError("Series session is no longer active.")
         disc = pick(json.loads(row[0]), number)
+        if disc["job"] == job and disc["state"] == "replacing":
+            raise ReplacementRequested()
         if disc["job"] != job or disc["state"] not in {"checking", "confirming"}:
             raise ValueError("Stale disc request.")
         return disc["state"] == "confirming"
+
+    def request_replacement(self, key, request):
+        token = key, request["disc"], request["job"]
+        with self.owned(token, {"confirming"}) as (state, disc):
+            if not state["active"] or any(disc[k] != request[k] for k in ("drive", "s", "d")):
+                raise ValueError("The requested disc changed. Refresh the drive list.")
+            disc.update(state="replacing", reason="Ejecting rejected disc. Replace it in the same bay.")
+
+    def eject_replacement(self, token):
+        """Acknowledge cancellation before allowing another job to claim this bay."""
+        with self.owned(token, {"replacing"}) as (state, disc):
+            tray.eject_rejected(disc["drive"])
+            disc.setdefault("attempts", []).append(
+                {k: disc.get(k) for k in ("job", "raw", "label", "probe", "reason")})
+            disc.update(state="insert", reason="Insert the replacement disc in this bay.", label="", evidence="",
+                        files=[], job=None, raw="", probe="", source="", needs_confirmation=False, owner=None)
 
     def confirm_load(self, key, request):
         """Reject delayed replies from an old job or superseded bay prompt."""

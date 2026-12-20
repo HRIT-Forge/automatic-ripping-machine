@@ -183,7 +183,8 @@ function updateJobItem(oldJob, job) {
     }
     // Go through and update job values as needed
     updateContents($(`#jobId${job.job_id}_year`), job, "Year", job.year);
-    updateContents($(`#jobId${job.job_id}_devpath`), job, "Device", job.devpath);
+    const device = document.getElementById(`jobId${job.job_id}_devpath`);
+    if (device) device.innerHTML = `<strong>Device: </strong>${escapeJobText(deviceLabel(job))}`;
     updateContents($(`#jobId${job.job_id}_video_type`), job, "Type", job.video_type);
     updateProgress(job, oldJob);
     updateContents($(`#jobId${job.job_id}_RIPMETHOD`), job, "Rip Method", job.config.RIPMETHOD);

@@ -19,6 +19,7 @@ from arm.models.config import Config
 from arm.models.job import Job, JobState, JOB_STATUS_FINISHED
 from arm.models.notifications import Notifications
 from arm.models.track import Track
+from arm.models.system_drives import SystemDrives
 from arm.models.ui_settings import UISettings
 from arm.ui import app, db
 from arm.ui.forms import ChangeParamsForm
@@ -49,6 +50,7 @@ def get_x_jobs(job_status):
     else:
         raise ValueError(f"{job_status} is not a valid option")
 
+    drives = {d.mount: d for d in SystemDrives.query.filter_by(stale=False).all()}
     job_results = {}
     i = 0
     for j in jobs:
@@ -64,6 +66,10 @@ def get_x_jobs(job_status):
         for key, value in j.get_d().items():
             if key != "config":
                 job_results[i][str(key)] = str(value)
+        drive = drives.get(j.devpath)
+        if drive:
+            job_results[i]['device_name'] = drive.name or drive.model or j.devpath
+            job_results[i]['device_description'] = drive.description or ""
         i += 1
     if jobs:
         app.logger.debug("jobs  - we have " + str(len(job_results)) + " jobs")

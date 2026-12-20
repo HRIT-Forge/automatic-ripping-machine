@@ -10,7 +10,7 @@ import subprocess
 import time
 
 from . import planning as plan
-from .store import Store
+from .store import ReplacementRequested, Store
 
 
 def process_identity():
@@ -101,6 +101,8 @@ def verify(store, token, raw_path, config):
         src = raw / f["name"]
         f["stamp"] = list(direct_mkv._stamp(src))
         f["duration"] = check_video(src, f["sec"])
+        with store.owned(token, {"verifying"}) as (_, disc):
+            next(item for item in disc["files"] if item["index"] == f["index"])["duration"] = f["duration"]
     with store.owned(token, {"verifying"}) as (state, disc):
         disc["files"] = files
         if not disc["exact"]:
@@ -229,6 +231,27 @@ def wait_for_load(store, token, seconds):
         time.sleep(min(1, remaining))
 
 
+def cancel_for_replacement(job, store, token):
+    """Retire the old job before opening its tray for another insertion."""
+    from arm.ripper import utils
+    from arm.models.job import JobState
+    # Suppress main's final eject: it must never eject the replacement disc.
+    job.ejected = True
+    job.status = JobState.FAILURE.value
+    job.errors = "Disc rejected for replacement before ripping."
+    if job.drive is not None:
+        job.drive.release_current_job()
+    # Persist the released drive before a replacement insertion can start another job.
+    try:
+        if utils.database_updater(dict(ejected=True, status=job.status, errors=job.errors), job) is False:
+            raise ValueError("Could not release the old job. Retry when the database is available.")
+        store.eject_replacement(token)
+    except Exception as error:
+        store.blocked(token, error)
+        raise utils.RipperException(f"Could not eject rejected disc: {error}") from error
+    raise utils.DriveEmptyException("Rejected disc ejected. Waiting for its replacement.")
+
+
 def run(job, config):
     """Return False immediately for drives outside Series mode."""
     from arm.ripper import makemkv, utils
@@ -263,6 +286,8 @@ def run(job, config):
             utils.database_updater(dict(path=str(raw), title=title,
                                         errors="Rip saved in RAW. Approve the disc in Series."), job)
         return True
+    except ReplacementRequested:
+        cancel_for_replacement(job, store, token)
     except Exception as error:
         try:
             store.blocked(token, error)

@@ -1,0 +1,15 @@
+/* Active jobs: readable details and actions anchored below the content. */
+#joblist .rip-card {border-radius:12px;overflow:hidden;box-shadow:0 3px 12px #0000000d}
+#joblist .card-header {padding:14px 18px;font-size:1.08rem;overflow-wrap:anywhere}
+.rip-card-content {display:grid;grid-template-columns:100px minmax(0,1fr) minmax(0,.8fr);gap:18px;padding:18px;flex:1}
+.rip-poster img {width:100%;height:auto;border:0;padding:0;border-radius:6px}
+.rip-details {font-size:.88rem;line-height:1.75;overflow-wrap:anywhere;min-width:0}
+.rip-details strong {font-weight:600}
+.rip-details [id$="_devpath"] {margin:7px 0;padding:7px 10px;border-left:3px solid #2c9b85;background:#78909c12}
+.rip-actions {display:flex;flex-wrap:wrap;gap:8px;padding:12px 18px;margin-top:auto}
+.rip-actions .btn {border-radius:6px;white-space:nowrap}
+@media(max-width:575px) {
+ .rip-card-content {grid-template-columns:72px minmax(0,1fr);gap:12px;padding:14px}
+ .rip-card-content>.rip-details:last-child {grid-column:2}
+ .rip-actions {padding:12px 14px}
+}

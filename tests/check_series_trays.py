@@ -11,7 +11,7 @@ from unittest.mock import Mock, call, patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "arm"), str(ROOT)]
 from series_guide import planning, tray  # noqa: E402
-from series_guide.store import Store  # noqa: E402
+from series_guide.store import ReplacementRequested, Store  # noqa: E402
 
 
 class Operation(unittest.TestCase):
@@ -31,6 +31,18 @@ class Operation(unittest.TestCase):
                 if status == 1:
                     expected.append(call(8, tray.CDROMEJECT, 0))
                 self.assertEqual(ioctl.call_args_list, expected)
+
+    def test_explicit_replacement_can_eject_disc_but_not_unknown_status(self):
+        with patch.object(tray.os, "fstat", return_value=SimpleNamespace(st_mode=stat.S_IFBLK, st_rdev=1)):
+            for status in (0, 1, 2, 3, 4):
+                ioctl = Mock(return_value=status)
+                if status in (1, 2, 4):
+                    tray._open_if_empty(8, 1, ioctl, lambda _: 11, lambda _: 1, replace=True)
+                    self.assertEqual(ioctl.call_count, 1 if status == 2 else 2)
+                else:
+                    with self.assertRaises(ValueError):
+                        tray._open_if_empty(8, 1, ioctl, lambda _: 11, lambda _: 1, replace=True)
+                    self.assertEqual(ioctl.call_count, 1)
 
     def test_reject_mismapped_device_before_ioctl(self):
         for mode, major, minor in [(stat.S_IFCHR, 21, 1), (stat.S_IFBLK, 8, 1), (stat.S_IFBLK, 11, 0)]:
@@ -68,6 +80,46 @@ class Guide(unittest.TestCase):
         token = self.store.claim(self.paths[number-1], 90+number, label)
         self.store.begin_load(token)
         return token
+
+    def test_replacement_keeps_assignment_and_rejects_stale_actions(self):
+        self.request(1)
+        before = self.loading()
+        token = self.insert(1, "WRONG_DISC")
+        request = dict(disc=1, job=91, s=1, d=1, drive=self.paths[0], position="S1D1")
+        with patch.object(tray, "eject_rejected") as eject:
+            with self.assertRaises(ValueError):
+                self.store.request_replacement(self.key, dict(request, drive="/dev/sr6"))
+            self.store.request_replacement(self.key, request)
+            eject.assert_not_called()
+            with self.assertRaises(ReplacementRequested):
+                self.store.load_pending(token)
+            for action in (self.store.request_replacement, self.store.confirm_load):
+                with self.assertRaises(ValueError):
+                    action(self.key, request)
+            self.store.eject_replacement(token)
+            eject.assert_called_once_with(self.paths[0])
+            with self.assertRaises(ValueError):
+                self.store.eject_replacement(token)
+        disc = self.store.view()[0]["discs"][0]
+        self.assertEqual((disc["state"], disc["drive"], disc["s"], disc["d"]),
+                         ("insert", self.paths[0], 1, 1))
+        self.assertEqual(disc["attempts"][0]["label"], "WRONG_DISC")
+        self.assertEqual(self.loading(), before)
+        new = self.store.claim(self.paths[0], 101, "TAXI_SEASON1_DISC1")
+        self.assertFalse(self.store.begin_load(new))
+        with self.assertRaises(ValueError):
+            self.store.load_pending(token)
+
+    def test_failed_replacement_cannot_resume_ripping(self):
+        token = self.insert(1, "")
+        self.store.request_replacement(self.key, dict(disc=1, job=91, s=1, d=1, drive=self.paths[0]))
+        with patch.object(tray, "eject_rejected", side_effect=ValueError("tray stuck")):
+            with self.assertRaises(ValueError):
+                self.store.eject_replacement(token)
+        with self.assertRaises(ReplacementRequested):
+            self.store.load_pending(token)
+        self.store.blocked(token, "tray stuck")
+        self.assertEqual(self.store.view()[0]["discs"][0]["state"], "blocked")
 
     def test_one_drive_at_a_time(self):
         self.request(1, drive="/dev/sg6")

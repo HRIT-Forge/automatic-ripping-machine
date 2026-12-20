@@ -64,6 +64,15 @@ async function confirm(position){
   if(bay===3||bay===8){
    assert.ok(dialog.open);
    assert.match(dialog.innerHTML,new RegExp('Bay '+bay+' '));
+   assert.match(dialog.innerHTML,/Eject and replace disc/);
+   if(bay===3){
+    await click('replaceDisc');
+    assert.ok(!dialog.open);
+    assert.match(main.innerHTML,/Load this drive<\/div><h3>Bay 3 /);
+    await click('insertOne');
+    assert.ok(dialog.open);
+    assert.match(dialog.innerHTML,/Is this Season 1, Disc 3/);
+   }
    await confirm(bay===3?'S1D3':'S3D1');
   }else assert.ok(!dialog.open);
  }

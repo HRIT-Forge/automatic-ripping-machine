@@ -4,6 +4,7 @@
     {% extends "support/base_simple.html" %}
 {% endif %}
 {% block content %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/active-rips.css') }}">
     <div class="container-fluid h-100 mx-auto">
         <!-- Modal -->
         <div class="modal fade" id="exampleModal" tabindex="-1" role="dialog" aria-labelledby="exampleModalCenterTitle"
@@ -46,7 +47,7 @@
         </div>
         <div class="row h-100 align-items-center">
             <div class="col-md-12 mx-auto">
-                <div id="joblist" class="card-deck"></div>
+                <div id="joblist" class="row align-items-stretch"></div>
             </div>
         </div>
     </div>

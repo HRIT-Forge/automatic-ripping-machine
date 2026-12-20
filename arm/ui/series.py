@@ -8,7 +8,7 @@ from flask_login import login_required
 import arm.config.config as cfg
 from arm.models.job import Job
 from arm.models.system_drives import SystemDrives
-from arm.series_guide import advisor, catalog, dev_profile, planning, worker
+from arm.series_guide import advisor, catalog, dev_profile, planning, progress, worker
 from arm.series_guide.store import Store
 from arm.ui import db
 
@@ -29,6 +29,7 @@ def inventory():
 
 def snapshot(store, key=None):
     current, history = store.view(key)
+    progress.annotate(current, cfg.arm_config["RAW_PATH"])
     drives = inventory()
     _, saved = dev_profile.profile()
     attached = {d["path"] for d in drives}
@@ -134,6 +135,8 @@ def action():
             store.stop_loading(key, data["run"])
         elif op == "retry":
             store.retry(key, data["disc"], data["job"])
+        elif op == "replace_disc":
+            store.request_replacement(key, data)
         elif op == "confirm_load":
             store.confirm_load(key, data)
         elif op == "approve":

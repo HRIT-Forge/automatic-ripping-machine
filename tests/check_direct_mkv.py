@@ -280,6 +280,27 @@ class DirectMKV(unittest.TestCase):
         self.assertEqual({p.name for p in self.final.iterdir()}, {"Show-S01E01.mkv", "Show-S01E02.mkv"})
         self.assertEqual(store.view()[0]["discs"][0]["state"], "verified")
 
+    def test_replacement_cancels_worker_before_processing(self):
+        from arm.series_guide import worker
+        from arm.series_guide.store import ReplacementRequested
+        store = MagicMock()
+        store.claim.return_value = ("session", 1, 99)
+        self.job.drive = MagicMock()
+        self.job.label = "WRONG_DISC"
+        with patch.object(worker, "Store", return_value=store), \
+                patch.object(worker, "process_identity", return_value=[1, 2]), \
+                patch.object(worker, "wait_for_load", side_effect=ReplacementRequested), \
+                patch.object(makemkv, "makemkv") as process:
+            def eject(token):
+                self.assertTrue(self.job.ejected)
+                self.job.drive.release_current_job.assert_called_once_with()
+            store.eject_replacement.side_effect = eject
+            with self.assertRaises(utils.DriveEmptyException):
+                worker.run(self.job, dict(DBFILE="unused"))
+            store.eject_replacement.assert_called_once_with(("session", 1, 99))
+            store.blocked.assert_not_called()
+            process.assert_not_called()
+
     def test_eight_series_drives_and_one_retry(self):
         from arm.series_guide import planning, worker
         from arm.series_guide.store import Store
