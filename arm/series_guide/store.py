@@ -210,7 +210,7 @@ class Store:
                 raise ValueError("Resume the session before retrying.")
             disc.setdefault("attempts", []).append({k: disc.get(k) for k in ("job", "raw", "label", "probe", "reason")})
             disc.update(state="insert", reason="", label="", evidence="", files=[], job=None, raw="", probe="",
-                        source="", needs_confirmation=False)
+                        source="", needs_confirmation=False, skipped_titles=[])
 
     def begin_load(self, token):
         with self.owned(token, {"checking"}) as (state, disc):
@@ -251,7 +251,8 @@ class Store:
             disc.setdefault("attempts", []).append(
                 {k: disc.get(k) for k in ("job", "raw", "label", "probe", "reason")})
             disc.update(state="insert", reason="Insert the replacement disc in this bay.", label="", evidence="",
-                        files=[], job=None, raw="", probe="", source="", needs_confirmation=False, owner=None)
+                        files=[], job=None, raw="", probe="", source="", needs_confirmation=False, owner=None,
+                        skipped_titles=[])
 
     def confirm_load(self, key, request):
         """Reject delayed replies from an old job or superseded bay prompt."""

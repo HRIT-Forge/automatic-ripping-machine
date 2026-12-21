@@ -10,6 +10,7 @@ import subprocess
 import time
 
 from . import planning as plan
+from .title_selection import split_play_all
 from .store import ReplacementRequested, Store
 
 
@@ -54,7 +55,13 @@ def preflight(job, raw, mode):
         observations = list(ctx["titles"].values())
         if any(not t.get("name") or not t.get("sec") for t in observations):
             raise ValueError("Incomplete title information. Retry the disc.")
-        files, confident, note = plan.suggest(session, disc, observations)
+        selected, skipped = split_play_all(observations, disc["tracks"])
+        files, confident, note = plan.suggest(session, disc, selected)
+        disc["skipped_titles"] = skipped
+        if skipped:
+            ctx["selected_indices"] = [t["index"] for t in selected]
+            note += " Skipped a likely Play All title before copying; confirm episode order during review."
+            confident = False
         if not confident and session["provider"] == "disc":
             # A complete signature belonging to a different disc is a stronger signal than a label.
             for other in session["discs"]:
@@ -149,6 +156,8 @@ def _plan_outputs(raw, final, disc):
     from arm.ripper import direct_mkv
     sources, pairs = {}, {}
     for f in disc["files"]:
+        if f.get("skip"):
+            continue
         src = raw / f["name"]
         if src.parent != raw or list(direct_mkv._stamp(src)) != f["stamp"]:
             raise ValueError(f"RAW changed since verification: {src.name}")
@@ -173,7 +182,7 @@ def _publish_verified(store, token, sources, pairs, delete):
                 raise ValueError(f"Conflicting destination: {dst.name}")
             outputs[dst] = direct_mkv._stamp(dst)
     with store.owned(token, {"publishing"}) as (_, row):
-        row["saved_names"] = {f["name"]: f["target"] for f in row["files"]}
+        row["saved_names"] = {f["name"]: f["target"] for f in row["files"] if not f.get("skip")}
     for src, dst in pairs.items():
         if dst not in outputs:
             direct_mkv._publish(src, dst, delete)

@@ -121,3 +121,5 @@ footer a:first-of-type{margin-left:auto}.loading{margin:100px auto;text-align:ce
 
 .episode-progress{margin-top:7px;padding:5px 8px;border-left:3px solid #b4c7cf;background:var(--wash);font-variant-numeric:tabular-nums}
 .episode-progress.done{border-color:var(--teal);color:var(--teal)}
+
+.play-all-warning{color:var(--amber);margin-top:6px}

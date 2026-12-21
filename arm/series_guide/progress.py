@@ -2,6 +2,8 @@
 from pathlib import Path
 import stat
 
+from .title_selection import split_play_all
+
 
 def annotate(state, raw_root):
     if not state:
@@ -10,10 +12,15 @@ def annotate(state, raw_root):
     for disc in state["discs"]:
         raw = Path(disc.get("raw") or ".")
         safe = not raw.is_symlink() and raw.resolve().parent == root
+        _, candidates = split_play_all(disc.get("files", []))
+        candidate_ids = {f["index"] for f in candidates}
         for item in disc.get("files", []):
+            item["play_all_candidate"] = item.get("index") in candidate_ids
             phase = disc["state"]
             observed = dict(stage="Waiting", bytes=None)
-            if phase == "verified":
+            if item.get("skip"):
+                observed["stage"] = "Excluded · retained in RAW"
+            elif phase == "verified":
                 observed["stage"] = "Saved & verified"
             elif item.get("duration"):
                 observed["stage"] = "Verified · awaiting save"

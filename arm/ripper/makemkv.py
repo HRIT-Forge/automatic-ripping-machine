@@ -676,6 +676,16 @@ def makemkv_mkv(job, rawpath):
     if hasattr(job, "_series"):
         from arm.series_guide.worker import preflight
         preflight(job, rawpath, mode)
+    # Series may explicitly omit a redundant Play All title. Ordinary jobs keep their existing behavior.
+    if hasattr(job, "_series") and "selected_indices" in job._series:
+        selected = {str(i) for i in job._series["selected_indices"]}
+        available = {str(t.track_number) for t in job.tracks}
+        if not selected or not selected <= available:
+            raise utils.RipperException("Selected Series titles changed. Rescan before ripping.")
+        for track in job.tracks:
+            track.process = str(track.track_number) in selected
+        process_single_tracks(job, rawpath, "manual")
+        return
     # route to ripping functions.
     if job.config.MAINFEATURE:
         # Filesize first: extras can have more chapters than the film (#1832)

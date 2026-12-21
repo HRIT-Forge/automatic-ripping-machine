@@ -247,6 +247,70 @@ class DirectMKV(unittest.TestCase):
              self.assertRaises(PermissionError):
             makemkv.setup_rawpath(self.job, str(self.raw.parent / "new"))
 
+    def test_series_preflight_filters_combined_title_before_mapping(self):
+        from arm.series_guide import planning, worker
+        from arm.series_guide.store import Store
+        store = Store(self.root / "arm.db")
+        opts = dict(title="Show", drives=["/dev/sr0"], seasons=[dict(s=1, count=1)])
+        store.start(planning.make_session(opts, dict(provider="manual"), opts["drives"]))
+        token = store.claim("/dev/sr0", 1, "Show_S1D1")
+        store.begin_load(token)
+        titles = {i: dict(index=i, name=f"t{i}.mkv", sec=sec, src=str(i), size=1000*sec)
+                  for i, sec in enumerate([1470, 1471, 1472, 4413])}
+        self.job._series = dict(store=store, token=token, titles=titles)
+        worker.preflight(self.job, self.raw, "auto")
+        self.assertEqual(self.job._series["selected_indices"], [0, 1, 2])
+        disc = store.view()[0]["discs"][0]
+        self.assertEqual([f["name"] for f in disc["files"]], ["t0.mkv", "t1.mkv", "t2.mkv"])
+        self.assertEqual(disc["skipped_titles"][0]["name"], "t3.mkv")
+        self.assertFalse(disc["exact"])
+
+    def test_series_selection_never_requests_play_all(self):
+        from arm.series_guide import worker
+        self.job._series = dict(selected_indices=[0, 1, 2])
+        self.job.no_of_titles = 4
+        self.job.tracks = Tracks(NS(track_number=str(i), filename=f"title{i}.mkv", length=1200, process=False)
+                                 for i in range(4))
+        self.job.config.MINLENGTH = 600
+        with patch.object(makemkv, "get_track_info", return_value=True), \
+                patch.object(utils, "get_drive_mode", return_value="auto"), \
+                patch.object(worker, "preflight"), \
+                patch.object(makemkv, "progress_log", return_value=str(self.root / "progress")), \
+                patch.object(makemkv, "run", side_effect=lambda *args: iter(())) as run:
+            makemkv.makemkv_mkv(self.job, str(self.raw))
+            commands = [c.args[0] for c in run.call_args_list]
+            self.assertEqual([c[c.index("dev:/dev/sr0")+1] for c in commands], ["0", "1", "2"])
+            self.assertTrue(all("all" not in c for c in commands))
+            self.job._series["selected_indices"] = [0, 9]
+            run.reset_mock()
+            with self.assertRaises(utils.RipperException):
+                makemkv.makemkv_mkv(self.job, str(self.raw))
+            run.assert_not_called()
+
+    def test_skipped_raw_output_is_retained_and_not_published(self):
+        from arm.series_guide import planning, worker
+        from arm.series_guide.store import Store
+        store = Store(self.root / "arm.db")
+        opts = dict(title="Show", year=2020, drives=["/dev/sr0"], seasons=[dict(s=1, count=1)])
+        store.start(planning.make_session(opts, dict(provider="manual"), opts["drives"]))
+        token = store.claim("/dev/sr0", 1, "Show_S1D1")
+        store.begin_load(token)
+        combined = self.add_track("play_all.mkv", b"combined episodes")
+        rows = [dict(name=f.name, index=i, s=1, a=i, b=i, title="", stamp=list(direct_mkv._stamp(f)))
+                for i, f in enumerate((self.first, combined), 1)]
+        with store.owned(token, {"checking"}) as (_, disc):
+            disc.update(state="review", raw=str(self.raw), files=rows)
+        config = dict(vars(self.job.config), DELRAWFILES=True)
+        Path(config["COMPLETED_PATH"]).mkdir()
+        worker.publish(store, token, config, [rows[0], dict(rows[1], skip=True)])
+        self.assertEqual({p.name for p in self.final.iterdir()}, {"Show-S01E01.mkv"})
+        self.assertEqual(combined.read_bytes(), b"combined episodes")
+        self.assertFalse(self.first.exists())
+        disc = store.view()[0]["discs"][0]
+        self.assertTrue(disc["files"][1]["skip"])
+        self.assertIsNone(disc["files"][1]["target"])
+        self.assertEqual(disc["state"], "verified")
+
     def test_partial_series_save_pins_names_and_retries_without_duplicates(self):
         from arm.series_guide import planning, worker
         from arm.series_guide.store import Store
@@ -276,6 +340,8 @@ class DirectMKV(unittest.TestCase):
         changed = [dict(row, a=row["a"]+2, b=row["b"]+2) for row in rows]
         with self.assertRaisesRegex(ValueError, "same name"):
             worker.publish(store, token, config, changed)
+        with self.assertRaisesRegex(ValueError, "same name"):
+            worker.publish(store, token, config, [dict(rows[0], skip=True), rows[1]])
         worker.publish(store, token, config, rows)
         self.assertEqual({p.name for p in self.final.iterdir()}, {"Show-S01E01.mkv", "Show-S01E02.mkv"})
         self.assertEqual(store.view()[0]["discs"][0]["state"], "verified")

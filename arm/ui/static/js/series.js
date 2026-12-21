@@ -24,8 +24,8 @@ const status = {insert:'Insert disc',confirming:'Confirm disc',replacing:'Ejecti
 const tag = state => '<span class="tag '+state+'"><i class="dot"></i>'+status[state]+'</span>';
 const btn = (action,label,cls='',attr='') => '<button type="button" class="'+cls+'" data-action="'+action+'" '+attr+'>'+label+'</button>';
 const field = (label,name,v,min=0,max=9999) => '<label>'+label+'<input name="'+name+'" type="number" min="'+min+'" max="'+max+'" required value="'+h(v)+'"></label>';
-const number = f => f.unresolved?'Unassigned':f.a ? 'S'+pad(f.s)+'E'+pad(f.a)+(f.b>f.a?'-E'+pad(f.b):'') : 'Extra';
-const mapping = f => f.unresolved?'':f.a?String(f.a)+(f.b>f.a?'-'+f.b:''):'X';
+const number = f => f.skip?'Skipped':f.unresolved?'Unassigned':f.a ? 'S'+pad(f.s)+'E'+pad(f.a)+(f.b>f.a?'-E'+pad(f.b):'') : 'Extra';
+const mapping = f => f.skip?'SKIP':f.unresolved?'':f.a?String(f.a)+(f.b>f.a?'-'+f.b:''):'X';
 let data = {history:[],drives:[]}, active = null, selected = 0, page = 'board', timer, busy = false;
 let pack, packKey, dirty = false, last = '', inFlight = 0;
 const current = () => active?.discs.find(d=>d.id===selected);
@@ -345,8 +345,8 @@ function replayBoard(){
 function board(keep=false){
  if(active.replay){replayBoard();return;}
  const discs=active.discs, done=discs.filter(d=>d.state==='verified'), pending=discs.filter(d=>d.state==='review');
- const total=done.reduce((sum,d)=>sum+d.files.reduce((n,f)=>n+(f.a?1+f.b-f.a:0),0),0);
- const extras=done.reduce((sum,d)=>sum+d.files.filter(f=>!f.a).length,0);
+ const total=done.reduce((sum,d)=>sum+d.files.reduce((n,f)=>n+(!f.skip&&f.a?1+f.b-f.a:0),0),0);
+ const extras=done.reduce((sum,d)=>sum+d.files.filter(f=>!f.skip&&!f.a).length,0);
  const completed=done.length===discs.length;
  let lastS=-1;
  const previous=keep?$('#detail'):null;
@@ -398,28 +398,31 @@ function detail(){
  (demo&&d.state==='insert'&&active.active?'<div class="actions">'+btn('simulate','Simulate insertion','primary small')+btn('wrong','Try the wrong disc','small')+'</div>':'')+
  (d.state==='blocked'?'<div class="actions">'+btn('retry','Request this disc again','primary')+'</div>':'')+
  (d.state==='confirming'?'<div class="actions"><small>This drive is waiting for you.</small>'+btn('confirmLoad','Confirm disc','primary')+'</div>':'')+
- (review?'<div class="scan"><small>Use 3 for one episode, 3-4 for a double, or X for an extra.</small><div class="fields">'+field('First episode','first',list.find(f=>f.a)?.a||(d.first_unknown?'':d.first),1)+btn('renumber','Renumber in order','small')+'</div></div>':'')+
+ (review?'<div class="scan"><small>Use 3 for one episode, 3-4 for a double, X for an extra, or SKIP to leave a title in RAW.</small><div class="fields">'+field('First episode','first',list.find(f=>f.a)?.a||(d.first_unknown?'':d.first),1)+btn('renumber','Renumber in order','small')+'</div></div>':'')+
  (list.length?'<div class="tablehead"><span>Length</span><span>'+(d.files.length?'Track & output':'Expected titles')+'</span><span style="text-align:right">Episode</span></div>'+
  list.map((f,i)=>'<div class="trackrow" data-i="'+i+'"><span class="duration">'+duration(f.sec)+'</span><div><b id="title'+i+'">'+h(f.title||f.name||'Title '+(i+1))+'</b>'+
  (d.files.length?'<small id="target'+i+'">'+h(f.target||filename(d,f))+'</small>':'')+
  episodeProgress(d,f)+
+ (f.play_all_candidate&&!f.skip?'<small class="play-all-warning">Likely Play All: matches the other titles combined.'+(review?' Enter SKIP to exclude it.':'')+'</small>':'')+
  (review?'<input aria-label="Extra name '+(i+1)+'" class="etitle" placeholder="Featurette title" '+(f.a||f.unresolved?'hidden':'')+' value="'+h(f.a?'':f.title)+'">':'')+'</div>'+
  (review?'<input aria-label="Episode or extra for track '+(i+1)+'" class="mapping" maxlength="9" placeholder="?" aria-invalid="'+!!f.unresolved+'" value="'+mapping(f)+'">':'<span class="ep">'+h(number(f))+'</span>')+'</div>').join(''):
  '<p class="blank">The episode list will appear after ARM reads this disc. '+(d.first_unknown?'Choose the first episode during review.':'Suggested numbering starts at E'+pad(d.first)+'.')+'</p>')+
  (review&&missing.length?'<p class="message review">Check expected episodes · '+missing.map(t=>h(number(t))).join(', ')+'. Approving saves only the listed files.</p>':'')+
  (d.files.length&&skipped?'<p class="note">'+skipped+' catalog extras may be outside the scan. Minimum length '+h(data.minimum)+'s.</p>':'')+
+ (d.skipped_titles?.length?'<div class="note">Skipped before copying: '+d.skipped_titles.map(f=>h(f.name)+' ('+duration(f.sec)+') · '+h(f.reason)).join('<br>')+'</div>':'')+
  (d.raw&&!verified?'<details class="scan"><summary>RAW location</summary><small>'+h(d.raw)+'</small></details>':'')+
  (d.attempts?.length?'<details class="scan"><summary>Earlier attempts</summary>'+d.attempts.map(x=>'<p class="sub">'+h([x.label,x.probe,x.reason,x.raw].filter(Boolean).join(' · '))+'</p>').join('')+'</details>':'')+
  '<div class="folder">'+h(data.root+active.folder+'/')+'</div>'+
  (review?'<div class="actions"><small>'+list.length+' files · One approval</small>'+btn('approve','Approve disc & save','primary')+'</div>':'');
 }
 function episodeProgress(d,f){
- const p=f.progress||{stage:d.state==='verified'?'Saved & verified':'Waiting for scan',bytes:null};
+ const p=f.progress||{stage:f.skip?'Excluded · retained in RAW':d.state==='verified'?'Saved & verified':'Waiting for scan',bytes:null};
  const size=p.bytes==null?'': ' · '+(p.bytes/1048576).toLocaleString(undefined,{maximumFractionDigits:1})+' MiB written';
  return '<small class="episode-progress '+(d.state==='verified'?'done':'')+'">'+h(p.stage+size)+'</small>';
 }
 function filename(d,f){
- if(f.unresolved)return 'Assign an episode, range or X for an extra';
+ if(f.skip)return 'Excluded · kept in RAW, no episode number';
+ if(f.unresolved)return 'Assign an episode, range, X for an extra, or SKIP';
  if(f.a)return active.title.replaceAll(' ','-')+'-'+number(f)+'.mkv';
  return 'Featurettes/S'+pad(d.s)+'D'+pad(d.d)+'-T'+pad(f.index)+' - '+(f.title||'Extra').replace(/[\\/:*?"<>|]+/g,' ').replace(/\s+/g,' ').trim()+'.mkv';
 }
@@ -427,14 +430,14 @@ function changes(validate){
  const disc=current(),used=new Set();
  return $$('.trackrow').map((row,i)=>{
   const old=disc.files[i],value=row.querySelector('.mapping'),title=row.querySelector('.etitle');
-  const v=value.value.trim().toUpperCase(),extra=v==='X';
+  const v=value.value.trim().toUpperCase(),extra=v==='X',skip=v==='SKIP';
   const m=v.match(/^(\d{1,4})(?:-(\d{1,4}))?$/);
-  let a=extra?0:Number(m?.[1]),b=extra?0:Number(m?.[2]||a);
-  const bad=!extra&&(!m||a<1||b<a||b-a>99);
+  let a=extra||skip?0:Number(m?.[1]),b=extra||skip?0:Number(m?.[2]||a);
+  const bad=!extra&&!skip&&(!m||a<1||b<a||b-a>99);
   value.setAttribute('aria-invalid',String(bad));
   if(bad){
-   title.hidden=true;$('#target'+i).textContent='Assign an episode, range or X for an extra';
-   if(validate)throw Error('Use a valid episode number, range or X on row '+(i+1)+'.');
+   title.hidden=true;$('#target'+i).textContent='Assign an episode, range, X for an extra, or SKIP';
+   if(validate)throw Error('Use a valid episode number, range, X or SKIP on row '+(i+1)+'.');
    return null;
   }
   for(let e=a;e&&e<=b;e++){
@@ -442,9 +445,9 @@ function changes(validate){
    if(validate&&used.has(id))throw Error('Two files cover episode '+e+'.');
    used.add(id);
   }
-  title.hidden=!extra;
+  title.hidden=!extra||skip;
   const suggestion=active.guide?.[old.s]?.[a]||(a===old.a?old.title:'')||old.name;
-  const f={s:old.s,a,b,index:old.index,title:extra?title.value.trim()||'Extra':suggestion};
+  const f={s:old.s,a,b,index:old.index,skip,title:extra?title.value.trim()||'Extra':suggestion};
   $('#title'+i).textContent=extra?old.name:suggestion;
   $('#target'+i).textContent=filename(disc,f);
   return f;
@@ -556,12 +559,12 @@ document.addEventListener('click',event=>{
    let next=Number($('input[name=first]').value);
    if(!Number.isInteger(next)||next<1)throw Error('Choose a first episode.');
    for(const input of $$('.mapping')){
-    if(input.value.trim().toUpperCase()==='X')continue;
+    if(['X','SKIP'].includes(input.value.trim().toUpperCase()))continue;
     const [a,b]=input.value.split('-').map(Number),count=b>a?b-a:0;
     input.value=String(next)+(count?'-'+(next+count):'');next+=count+1;
    }
    dirty=true;changes(false);break;}
-  case 'approve':{const rows=changes(true);const result=await api('approve',{id,disc:selected,job:disc.job,changes:rows});view(result);message('Disc approved. '+rows.length+' files verified.');break;}
+  case 'approve':{const rows=changes(true);const result=await api('approve',{id,disc:selected,job:disc.job,changes:rows});view(result);message('Disc approved. '+rows.filter(f=>!f.skip).length+' files saved; skipped titles remain in RAW.');break;}
   case 'retry': view(await api('retry',{id,disc:selected,job:disc.job}),selected);break;
   case 'pause':case 'resume': view(await api(action,{id}),selected);break;
   case 'sessions':showDialog('Series sessions',data.history.map(s=>btn('open','<span><b>'+h(s.title)+' '+h(s.year)+'</b><small>'+s.done+' of '+s.total+' verified</small></span>'+(s.active?'Active':s.done===s.total?'Complete':'Paused'),'option','data-id="'+h(s.id)+'"')).join('')||'<p>No saved series yet.</p>');break;

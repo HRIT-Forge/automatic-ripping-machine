@@ -214,6 +214,9 @@ def naming(session, disc, files):
     used = set()
     result = []
     for row in files:
+        if row.get("skip"):
+            result.append(None)
+            continue
         if row.get("unresolved"):
             raise ValueError("Assign each track an episode number, a range or X for an extra.")
         s = integer(row["s"], 0, 999)
@@ -229,7 +232,8 @@ def naming(session, disc, files):
         else:
             title = clean(row["title"] or "Extra", 62)
             result.append(f'Featurettes/S{disc["s"]:02d}D{disc["d"]:02d}-T{row["index"]:02d} - {title}.mkv')
-    if not result or len(set(result)) != len(files):
+    kept = [name for name in result if name is not None]
+    if not kept or len(set(kept)) != len(kept):
         raise ValueError("Check the proposed filenames.")
     return result, used
 
@@ -241,12 +245,15 @@ def edit(session, disc, changes):
     for row, change in zip(disc["files"], changes):
         if integer(change["index"], 0) != row["index"]:
             raise ValueError("The title order changed. Refresh and try again.")
+        if change.get("skip") is True:
+            revised.append(dict(row, skip=True, a=0, b=0, title="Excluded title", unresolved=False))
+            continue
         s = integer(change["s"], 0, 999)
         a = integer(change["a"], 0)
         b = integer(change["b"], 0) if a else 0
         title = (episode_title(session, s, a) if a else clean(change.get("title") or "Extra", 62))
         if a and not title and (s, a, b) == (row["s"], row["a"], row["b"]):
             title = row["title"]
-        revised.append(dict(row, s=s, a=a, b=b, title=title, unresolved=False))
+        revised.append(dict(row, s=s, a=a, b=b, title=title, unresolved=False, skip=False))
     naming(session, disc, revised)
     return revised
