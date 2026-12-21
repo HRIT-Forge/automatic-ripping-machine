@@ -27,7 +27,7 @@ def open_empty(path):
 
 
 def eject_rejected(path):
-    """Only the waiting confirmation worker may eject an occupied tray."""
+    """Eject for a cancelled confirmation or an explicitly requested idle-bay retry."""
     return _open(path, replace=True)
 
 

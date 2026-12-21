@@ -391,7 +391,8 @@ class DirectMKV(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "conflicts") as exc:
             worker.preflight(job, self.raw, "auto")
         store.blocked(tokens[7], exc.exception)
-        store.retry(*tokens[7])
+        with patch("arm.series_guide.tray.eject_rejected", return_value="requested"):
+            store.retry(*tokens[7], lambda: [dict(path=drives[7], busy=False, bd=False)])
         retry = store.claim(drives[7], 108, "8")
         self.assertEqual(retry[:2], tokens[7][:2])
         with self.assertRaisesRegex(ValueError, "Stale"):

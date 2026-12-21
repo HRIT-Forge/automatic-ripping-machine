@@ -76,7 +76,8 @@ class TaxiLoad(unittest.TestCase):
                 self.store.confirm_load(self.key, dict(req, position=bad))
             self.assertTrue(self.store.load_pending(token))
         self.store.blocked(token, "retry")
-        self.store.retry(*token)
+        with patch("series_guide.tray.eject_rejected", return_value="requested"):
+            self.store.retry(*token, lambda: [dict(path="/dev/sr3", busy=False, bd=True)])
         new = self.store.claim("/dev/sr3", 100, "TAXI")
         self.store.begin_load(new)
         with self.assertRaisesRegex(ValueError, "Stale"):

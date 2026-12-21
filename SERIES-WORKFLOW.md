@@ -28,6 +28,8 @@ Keep the Series page visible. This guide covers the current group of waiting dri
 
 The Linux server checks ARM availability and the optical device identity. It requests opening only after the drive reports an empty tray. A tray reported open needs no further command. If a drive cannot report a reliable status or ARM lacks permission, check that drive and load it manually. The controls never close a tray. ARM's normal post-rip ejection settings are independent.
 
+For a **Check disc** failure, **Request this disc again** opens that disc's assigned bay, including ejecting a failed disc still inside, and displays the bay, season and disc to insert. There is no separate Start guided loading step. This retry guides only that one bay. Previous RAW files and the failed attempt's file list are preserved. A busy or unavailable bay is refused; an opening failure leaves the disc blocked so the action can be retried. Stop any other loading guide before requesting a retry.
+
 ## How the server workflow differs
 
 1. **Find editions** sends the show name to TheDiscDb through GitHub, TVmaze and English Wikipedia. The other set details help rank candidates locally. **Plan manually** skips these lookups.

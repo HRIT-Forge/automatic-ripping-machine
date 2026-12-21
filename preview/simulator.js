@@ -151,7 +151,12 @@ window.armSeriesDemo=async(op,p)=>{
   Object.assign(d,{source:'user',needs_confirmation:false,evidence:'You confirmed the disc'});
   accept(d);
  }
- if(op==='retry')Object.assign(d,{state:'insert',label:'',job:null,evidence:'',reason:''});
+ if(op==='retry'){
+  if(!d||d.state!=='blocked'||d.job!==p.job)throw Error('The requested disc changed.');
+  if(active.loading)throw Error('Stop guiding the other bays before requesting this disc again.');
+  Object.assign(d,{state:'insert',label:'',job:null,evidence:'',reason:'Insert the requested disc in the open bay and close the tray.'});
+  active.loading={run:'retry-'+Date.now(),queue:[d.id],tray:'requested'};
+ }
  if(op==='simulate'){
   const label=p.label.toUpperCase(),s=label.match(/(?:SEASON|S)[ _-]*(\d+)/),n=label.match(/(?:DISC|DISK|DVD|BD|D)[ _-]*(\d+)/)||label.match(/^(\d{1,2})$/);
   d.job=++job;d.label=p.label;

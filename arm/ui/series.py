@@ -134,7 +134,7 @@ def action():
         elif op == "stop_loading":
             store.stop_loading(key, data["run"])
         elif op == "retry":
-            store.retry(key, data["disc"], data["job"])
+            store.retry(key, data["disc"], data["job"], inventory)
         elif op == "replace_disc":
             store.request_replacement(key, data)
         elif op == "confirm_load":

@@ -145,7 +145,8 @@ class Guide(unittest.TestCase):
         self.store.recover(lambda owner: owner == [4, 2.0])
         self.assertIsNone(self.loading())
         self.assertEqual([d["state"] for d in self.store.view()[0]["discs"][:2]], ["blocked", "checking"])
-        self.store.retry(*lost)
+        with patch.object(tray, "eject_rejected", return_value="requested"):
+            self.store.retry(*lost, lambda: self.drives)
         self.assertIsNotNone(self.store.claim(self.paths[0], 73, "TAXI"))
         self.assertFalse(self.store.load_pending(live))
         self.hardware.assert_called_once()
@@ -230,6 +231,48 @@ class Guide(unittest.TestCase):
             self.request(1)
         self.assertIsNone(self.loading())
         self.assertEqual(self.store.view()[0]["discs"][0]["state"], "insert")
+
+    def test_retry_opens_only_assigned_bay_and_preserves_attempt(self):
+        token = self.insert(2, "TAXI_S1D2")
+        with self.store.owned(token, {"checking"}) as (_, disc):
+            disc.update(raw="/raw/attempt", files=[dict(name="partial.mkv")])
+        self.store.blocked(token, "Missing files")
+        with patch.object(tray, "eject_rejected", return_value="requested") as eject:
+            self.store.retry(*token, lambda: self.drives)
+            with self.assertRaises(ValueError):
+                self.store.retry(*token, lambda: self.drives)
+            eject.assert_called_once_with(self.paths[1])
+        state, _ = self.store.view()
+        disc = state["discs"][1]
+        self.assertEqual(state["loading"]["queue"], [2])
+        self.assertEqual(state["loading"]["tray"], "requested")
+        self.assertEqual(disc["attempts"][0]["raw"], "/raw/attempt")
+        self.assertEqual(disc["attempts"][0]["files"], [dict(name="partial.mkv")])
+        self.assertEqual(disc["drive"], self.paths[1])
+        self.insert(2, "TAXI_S1D2")
+        self.assertIsNone(self.loading())
+        self.hardware.assert_not_called()
+
+    def test_retry_failures_preserve_blocked_attempt(self):
+        token = self.insert(2, "TAXI_S1D2")
+        self.store.blocked(token, "Missing files")
+        before = self.store.view()[0]
+        with patch.object(tray, "eject_rejected", return_value="requested") as eject:
+            for rows in ([], [dict(path=self.paths[1], busy=True, bd=True)],
+                         [dict(path=self.paths[1], busy=False, bd=False)]):
+                with self.assertRaises(ValueError):
+                    self.store.retry(*token, lambda: rows)
+                self.assertEqual(self.store.view()[0], before)
+            eject.assert_not_called()
+            eject.side_effect = ValueError("Tray stuck")
+            with self.assertRaisesRegex(ValueError, "Tray stuck"):
+                self.store.retry(*token, lambda: self.drives)
+            self.assertEqual(self.store.view()[0], before)
+        self.request(1)
+        with patch.object(tray, "eject_rejected") as eject:
+            with self.assertRaisesRegex(ValueError, "Stop guiding"):
+                self.store.retry(*token, lambda: self.drives)
+            eject.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -565,7 +565,11 @@ document.addEventListener('click',event=>{
    }
    dirty=true;changes(false);break;}
   case 'approve':{const rows=changes(true);const result=await api('approve',{id,disc:selected,job:disc.job,changes:rows});view(result);message('Disc approved. '+rows.filter(f=>!f.skip).length+' files saved; skipped titles remain in RAW.');break;}
-  case 'retry': view(await api('retry',{id,disc:selected,job:disc.job}),selected);break;
+  case 'retry': {
+   const result=await api('retry',{id,disc:selected,job:disc.job});
+   guideOwner=null;applyLoadingResult(result);
+   message('Load '+discName(disc)+' into '+drive(disc.drive)+' and close the tray. Previous RAW files are preserved.');
+   $('.load-guide')?.scrollIntoView({behavior:'smooth',block:'center'});break;}
   case 'pause':case 'resume': view(await api(action,{id}),selected);break;
   case 'sessions':showDialog('Series sessions',data.history.map(s=>btn('open','<span><b>'+h(s.title)+' '+h(s.year)+'</b><small>'+s.done+' of '+s.total+' verified</small></span>'+(s.active?'Active':s.done===s.total?'Complete':'Paused'),'option','data-id="'+h(s.id)+'"')).join('')||'<p>No saved series yet.</p>');break;
   case 'open':modal.close();view(await api('state',{id:target.dataset.id}));break;

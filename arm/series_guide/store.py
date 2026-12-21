@@ -204,13 +204,29 @@ class Store:
                 state.pop("loading")
             disc.update(state="blocked", reason=str(reason)[:750])
 
-    def retry(self, key, number, job):
+    def retry(self, key, number, job, inventory):
         with self.owned((key, number, job), {"blocked"}) as (state, disc):
             if not state["active"]:
                 raise ValueError("Resume the session before retrying.")
-            disc.setdefault("attempts", []).append({k: disc.get(k) for k in ("job", "raw", "label", "probe", "reason")})
-            disc.update(state="insert", reason="", label="", evidence="", files=[], job=None, raw="", probe="",
+            if state.get("loading"):
+                raise ValueError("Stop guiding the other bays before requesting this disc again.")
+            path = disc["drive"]
+            drives = [row for row in inventory() if row["path"] == path]
+            if (path not in state["drives"] or len(drives) != 1 or drives[0]["busy"]
+                    or not plan.compatible(state, disc, path)
+                    or (plan.disc_media(disc, state.get("media")) == "bd" and not drives[0]["bd"])
+                    or any(other is not disc and other["drive"] == path
+                           and other["state"] in plan.BUSY | {"insert", "blocked"} for other in state["discs"])):
+                raise ValueError("The assigned bay is unavailable. Wait for its current job to finish.")
+            # This explicit retry may eject the failed disc, but never a live job.
+            # A failed hardware operation leaves the blocked attempt intact.
+            opened = tray.eject_rejected(path)
+            disc.setdefault("attempts", []).append(
+                {k: disc.get(k) for k in ("job", "raw", "label", "probe", "reason", "files")})
+            disc.update(state="insert", reason="Insert the requested disc in the open bay and close the tray.",
+                        label="", evidence="", files=[], job=None, raw="", probe="", owner=None,
                         source="", needs_confirmation=False, skipped_titles=[])
+            state["loading"] = dict(run=secrets.token_hex(12), queue=[disc["id"]], tray=opened)
 
     def begin_load(self, token):
         with self.owned(token, {"checking"}) as (state, disc):
