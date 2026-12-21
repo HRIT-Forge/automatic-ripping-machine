@@ -92,6 +92,25 @@ def check_video(path, seconds):
     return round(duration, 2)
 
 
+def match_output_names(files, present):
+    """Accept a unique MakeMKV title suffix, never infer an episode from a prefix."""
+    def title_number(name):
+        match = re.fullmatch(r"(?:.+_)?t(\d+)\.mkv", name, re.IGNORECASE)
+        return int(match[1]) if match else None
+
+    expected = {f["name"] for f in files}
+    if len(expected) != len(files):
+        raise ValueError("Duplicate scanned output names. Check the disc scan.")
+    matched = {name: name for name in expected & present}
+    for name in sorted(expected - present):
+        number = title_number(name)
+        candidates = [p for p in present if title_number(p) == number]
+        if (number is not None and len(candidates) == 1 and candidates[0] not in matched.values()
+                and sum(title_number(n) == number for n in expected) == 1):
+            matched[name] = candidates[0]
+    return matched
+
+
 def verify(store, token, raw_path, config):
     from arm.ripper import direct_mkv
     raw = Path(raw_path)
@@ -101,17 +120,31 @@ def verify(store, token, raw_path, config):
         disc["state"] = "verifying"
         files = disc["files"]
     present = {p.name for p in raw.iterdir() if p.suffix.lower() == ".mkv"}
-    expected = {f["name"] for f in files}
-    if not expected or expected != present:
-        raise ValueError(f"Check RAW. Missing {sorted(expected-present)}. Unlisted {sorted(present-expected)}.")
+    matched = match_output_names(files, present)
+    missing = sorted({f["name"] for f in files} - set(matched))
+    renamed = False
     for f in files:
-        src = raw / f["name"]
+        scanned = f["name"]
+        if scanned not in matched:
+            continue
+        src = raw / matched[scanned]
         f["stamp"] = list(direct_mkv._stamp(src))
         f["duration"] = check_video(src, f["sec"])
+        if src.name != scanned:
+            f.update(scan_name=scanned, name=src.name,
+                     match_note="Alternate MakeMKV filename matched by title suffix and verified runtime.")
+            renamed = True
         with store.owned(token, {"verifying"}) as (_, disc):
-            next(item for item in disc["files"] if item["index"] == f["index"])["duration"] = f["duration"]
+            next(item for item in disc["files"] if item["index"] == f["index"]).update(f)
+            if renamed:
+                disc["exact"] = False
+    unlisted = sorted(present - set(matched.values()))
+    if not files or missing or unlisted:
+        raise ValueError(f"Check RAW. Missing {missing}. Unlisted or ambiguous {unlisted}.")
     with store.owned(token, {"verifying"}) as (state, disc):
         disc["files"] = files
+        if renamed:
+            disc["reason"] = "Alternate MakeMKV filenames passed video and runtime checks. Review episode assignments."
         if not disc["exact"]:
             disc["state"] = "review"
             plan.assign(state)

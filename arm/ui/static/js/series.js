@@ -428,7 +428,8 @@ function fileInspection(d){
   const outcome=before?'Skipped before copying':omitted?'Excluded from episode output':historical?'Previous attempt':
    d.state==='verified'?'Saved · verification passed':f.progress?.stage||'Not yet saved';
   return '<article class="file-record"><div class="file-record-head"><b>'+h((omitted||before?f.name:f.title||f.name)||'Title '+f.index)+'</b><span>'+h(outcome)+'</span></div>'+
-   '<dl>'+field('Source file',f.name)+
+   '<dl>'+field('Source file',f.name)+(f.scan_name?field('Name reported by scan',f.scan_name):'')+
+   (f.match_note?field('Filename match',f.match_note):'')+
    (!before&&!omitted?field('Episode assignment',f.a?number(f)+(f.title?' · '+f.title:''):'Not assigned'):'')+
    (target&&!historical&&!omitted?field(d.state==='verified'?'Saved file':'Planned destination',target):'')+
    (f.quarantine?field('Quarantine location',f.quarantine):'')+

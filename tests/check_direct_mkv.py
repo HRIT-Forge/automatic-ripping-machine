@@ -265,6 +265,75 @@ class DirectMKV(unittest.TestCase):
         self.assertEqual(disc["skipped_titles"][0]["name"], "t3.mkv")
         self.assertFalse(disc["exact"])
 
+    def series_name_verification(self):
+        from arm.series_guide import planning
+        from arm.series_guide.store import Store
+        store = Store(self.root / "arm.db")
+        opts = dict(title="Show", year=2020, drives=["/dev/sr0"], seasons=[dict(s=1, count=1)])
+        store.start(planning.make_session(opts, dict(provider="manual"), opts["drives"]))
+        token = store.claim("/dev/sr0", 1, "Show_S1D1")
+        rows = [dict(name=f"B{i+1}_t{i:02d}.mkv", index=i, sec=1200+i,
+                     s=1, a=i+1, b=i+1, title="", unresolved=False) for i in range(2)]
+        with store.owned(token, {"checking"}) as (_, disc):
+            disc.update(state="ripping", raw=str(self.raw), files=rows, exact=True)
+        return store, token, vars(self.job.config)
+
+    def test_series_alias_names_are_verified_reviewed_and_published(self):
+        from arm.series_guide import worker
+        store, token, config = self.series_name_verification()
+        self.add_track("title_t01.mkv", b"second episode")
+        with patch.object(worker, "check_video", side_effect=lambda p, sec: float(sec)) as probe:
+            self.assertFalse(worker.verify(store, token, self.raw, config))
+        self.assertEqual([c.args[0].name for c in probe.call_args_list], ["title_t00.mkv", "title_t01.mkv"])
+        disc = store.view()[0]["discs"][0]
+        self.assertEqual(disc["state"], "review")
+        self.assertEqual([f["scan_name"] for f in disc["files"]], ["B1_t00.mkv", "B2_t01.mkv"])
+        self.assertFalse(disc["exact"])
+        config["DELRAWFILES"] = False
+        Path(config["COMPLETED_PATH"]).mkdir()
+        with patch.object(worker, "process_identity", return_value=[1, 1]):
+            worker.publish(store, token, config, [dict(index=i, s=1, a=i+1, b=i+1) for i in range(2)])
+        self.assertEqual((self.final / "Show-S01E01.mkv").read_bytes(), b"first episode")
+        self.assertEqual((self.final / "Show-S01E02.mkv").read_bytes(), b"second episode")
+
+    def test_series_aliases_do_not_hide_missing_titles(self):
+        from arm.series_guide import worker
+        store, token, config = self.series_name_verification()
+        with patch.object(worker, "check_video", return_value=1200), \
+                self.assertRaisesRegex(ValueError, r"Missing \['B2_t01.mkv'\]"):
+            worker.verify(store, token, self.raw, config)
+        files = store.view()[0]["discs"][0]["files"]
+        self.assertEqual(files[0]["name"], "title_t00.mkv")
+        self.assertEqual(files[0]["duration"], 1200)
+        self.assertNotIn("duration", files[1])
+
+    def test_series_alias_requires_successful_video_check(self):
+        from arm.series_guide import worker
+        store, token, config = self.series_name_verification()
+        with patch.object(worker, "check_video", side_effect=ValueError("Video or duration check failed")), \
+                self.assertRaisesRegex(ValueError, "duration"):
+            worker.verify(store, token, self.raw, config)
+        file = store.view()[0]["discs"][0]["files"][0]
+        self.assertEqual(file["name"], "B1_t00.mkv")
+        self.assertNotIn("scan_name", file)
+
+    def test_series_alias_refuses_ambiguity_and_unrelated_names(self):
+        from arm.series_guide import worker
+        rows = [dict(name="B1_t00.mkv"), dict(name="B2_t01.mkv")]
+        for present in ({"title_t00.mkv", "other_t00.mkv"}, {"episode1.mkv", "episode2.mkv"}):
+            self.assertEqual(worker.match_output_names(rows, present), {})
+        self.assertEqual(worker.match_output_names(rows, {"title_t00.mkv", "B2_t01.mkv"}),
+                         {"B1_t00.mkv": "title_t00.mkv", "B2_t01.mkv": "B2_t01.mkv"})
+        duplicate_titles = [dict(name="A_t00.mkv"), dict(name="B_t00.mkv")]
+        self.assertEqual(worker.match_output_names(duplicate_titles, {"title_t00.mkv"}), {})
+
+    def test_series_alias_rejects_symlink(self):
+        from arm.series_guide import worker
+        store, token, config = self.series_name_verification()
+        (self.raw / "title_t01.mkv").symlink_to(self.first)
+        with patch.object(worker, "check_video", return_value=1200), self.assertRaises(OSError):
+            worker.verify(store, token, self.raw, config)
+
     def test_series_selection_never_requests_play_all(self):
         from arm.series_guide import worker
         self.job._series = dict(selected_indices=[0, 1, 2])
