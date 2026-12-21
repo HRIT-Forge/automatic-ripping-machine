@@ -123,3 +123,14 @@ footer a:first-of-type{margin-left:auto}.loading{margin:100px auto;text-align:ce
 .episode-progress.done{border-color:var(--teal);color:var(--teal)}
 
 .play-all-warning{color:var(--amber);margin-top:6px}
+
+.file-inspection{padding:8px 21px 18px;border-top:1px solid var(--rule)}
+.file-inspection>summary{font-size:16px}.file-inspection>.sub{font-size:13px;margin:10px 0 16px}
+.file-inspection h3{margin:22px 0 10px;font-size:16px}
+.file-record{margin-top:12px;padding:14px;border:1px solid var(--rule);border-radius:9px;background:#fafcfc}
+.file-record-head{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;overflow-wrap:anywhere}
+.file-record-head span{font-size:12px;color:var(--teal)}
+.file-inspection dl{margin:12px 0 0}.file-inspection dl>div{display:grid;grid-template-columns:140px minmax(0,1fr);gap:12px;padding:5px 0}
+.file-inspection dt{font-size:12px;color:var(--dim)}.file-inspection dd{margin:0;font:12px/1.6 var(--mono);overflow-wrap:anywhere;user-select:text}
+.attempt-record{padding:10px;border:1px solid var(--rule);border-radius:9px}
+@media(max-width:630px){.file-inspection{padding:8px 14px 16px}.file-inspection dl>div{grid-template-columns:1fr;gap:2px}}

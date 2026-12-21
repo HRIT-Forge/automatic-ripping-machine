@@ -18,7 +18,7 @@ const drive = path => {
  const tail=bayNumber(path)?friendly(path).replace(bayPrefix,'').trim():'';
  return (badge(path)===deviceId(path)?deviceId(path):badge(path)+' ('+deviceId(path)+')')+(tail?' · '+tail:'');
 };
-const duration = n => n ? Math.floor(n/60)+':'+pad(n%60) : '—';
+const duration = n => n ? Math.floor(Math.round(n)/60)+':'+pad(Math.round(n)%60) : '—';
 const discName = d => 'Season '+d.s+' · Disc '+d.d;
 const status = {insert:'Insert disc',confirming:'Confirm disc',replacing:'Ejecting disc',checking:'Checking',ripping:'Ripping',verifying:'Verifying',publishing:'Saving',review:'Review',blocked:'Check disc',verified:'Verified',queued:'Queued',idle:'Available'};
 const tag = state => '<span class="tag '+state+'"><i class="dot"></i>'+status[state]+'</span>';
@@ -27,6 +27,7 @@ const field = (label,name,v,min=0,max=9999) => '<label>'+label+'<input name="'+n
 const number = f => f.skip?'Skipped':f.unresolved?'Unassigned':f.a ? 'S'+pad(f.s)+'E'+pad(f.a)+(f.b>f.a?'-E'+pad(f.b):'') : 'Extra';
 const mapping = f => f.skip?'SKIP':f.unresolved?'':f.a?String(f.a)+(f.b>f.a?'-'+f.b:''):'X';
 let data = {history:[],drives:[]}, active = null, selected = 0, page = 'board', timer, busy = false;
+const inspectionState=new Map();
 let pack, packKey, dirty = false, last = '', inFlight = 0;
 const current = () => active?.discs.find(d=>d.id===selected);
 const tracked = d => ['insert','confirming','replacing','checking','ripping','verifying','publishing','blocked'].includes(d.state);
@@ -344,6 +345,7 @@ function replayBoard(){
 }
 function board(keep=false){
  if(active.replay){replayBoard();return;}
+ for(const el of $$('details[data-inspection]'))inspectionState.set(el.dataset.inspection,el.open);
  const discs=active.discs, done=discs.filter(d=>d.state==='verified'), pending=discs.filter(d=>d.state==='review');
  const total=done.reduce((sum,d)=>sum+d.files.reduce((n,f)=>n+(!f.skip&&f.a?1+f.b-f.a:0),0),0);
  const extras=done.reduce((sum,d)=>sum+d.files.filter(f=>!f.skip&&!f.a).length,0);
@@ -378,6 +380,7 @@ function board(keep=false){
  const strip=$('.strip'), chip=$('.strip .selected');
  if(chip)strip.scrollLeft=Math.max(0,chip.offsetLeft-strip.offsetLeft-strip.clientWidth/2);
  if(previous)$('#detail').replaceWith(previous);else detail();
+ for(const el of $$('details[data-inspection]'))if(inspectionState.has(el.dataset.inspection))el.open=inspectionState.get(el.dataset.inspection);
  nextPrompt();
 }
 function detail(){
@@ -399,7 +402,7 @@ function detail(){
  (d.state==='blocked'?'<div class="actions">'+btn('retry','Request this disc again','primary')+'</div>':'')+
  (d.state==='confirming'?'<div class="actions"><small>This drive is waiting for you.</small>'+btn('confirmLoad','Confirm disc','primary')+'</div>':'')+
  (review?'<div class="scan"><small>Use 3 for one episode, 3-4 for a double, X for an extra, or SKIP to leave a title in RAW.</small><div class="fields">'+field('First episode','first',list.find(f=>f.a)?.a||(d.first_unknown?'':d.first),1)+btn('renumber','Renumber in order','small')+'</div></div>':'')+
- (list.length?'<div class="tablehead"><span>Length</span><span>'+(d.files.length?'Track & output':'Expected titles')+'</span><span style="text-align:right">Episode</span></div>'+
+ (verified?'':list.length?'<div class="tablehead"><span>Length</span><span>'+(d.files.length?'Track & output':'Expected titles')+'</span><span style="text-align:right">Episode</span></div>'+
  list.map((f,i)=>'<div class="trackrow" data-i="'+i+'"><span class="duration">'+duration(f.sec)+'</span><div><b id="title'+i+'">'+h(f.title||f.name||'Title '+(i+1))+'</b>'+
  (d.files.length?'<small id="target'+i+'">'+h(f.target||filename(d,f))+'</small>':'')+
  episodeProgress(d,f)+
@@ -409,11 +412,41 @@ function detail(){
  '<p class="blank">The episode list will appear after ARM reads this disc. '+(d.first_unknown?'Choose the first episode during review.':'Suggested numbering starts at E'+pad(d.first)+'.')+'</p>')+
  (review&&missing.length?'<p class="message review">Check expected episodes · '+missing.map(t=>h(number(t))).join(', ')+'. Approving saves only the listed files.</p>':'')+
  (d.files.length&&skipped?'<p class="note">'+skipped+' catalog extras may be outside the scan. Minimum length '+h(data.minimum)+'s.</p>':'')+
- (d.skipped_titles?.length?'<div class="note">Skipped before copying: '+d.skipped_titles.map(f=>h(f.name)+' ('+duration(f.sec)+') · '+h(f.reason)).join('<br>')+'</div>':'')+
- (d.raw&&!verified?'<details class="scan"><summary>RAW location</summary><small>'+h(d.raw)+'</small></details>':'')+
- (d.attempts?.length?'<details class="scan"><summary>Earlier attempts</summary>'+d.attempts.map(x=>'<p class="sub">'+h([x.label,x.probe,x.reason,x.raw].filter(Boolean).join(' · '))+'</p>').join('')+'</details>':'')+
+ fileInspection(d)+
  '<div class="folder">'+h(data.root+active.folder+'/')+'</div>'+
  (review?'<div class="actions"><small>'+list.length+' files · One approval</small>'+btn('approve','Approve disc & save','primary')+'</div>':'');
+}
+function fileInspection(d){
+ const files=d.files||[],excluded=d.excluded_outputs||[],skipped=d.skipped_titles||[];
+ const saved=files.filter(f=>!f.skip).length;
+ const field=(label,value)=>'<div><dt>'+h(label)+'</dt><dd>'+h(value??'Not recorded')+'</dd></div>';
+ const size=n=>Number.isFinite(n)?n.toLocaleString()+' bytes ('+(n/1073741824).toFixed(2)+' GiB)':'Not recorded';
+ const row=(f,kind)=>{
+  const omitted=kind==='excluded'||f.skip,before=kind==='scan',historical=kind==='attempt';
+  const recorded=f.duration!=null;
+  const target=f.target?data.root+active.folder+'/'+f.target:null;
+  const outcome=before?'Skipped before copying':omitted?'Excluded from episode output':historical?'Previous attempt':
+   d.state==='verified'?'Saved · verification passed':f.progress?.stage||'Not yet saved';
+  return '<article class="file-record"><div class="file-record-head"><b>'+h((omitted||before?f.name:f.title||f.name)||'Title '+f.index)+'</b><span>'+h(outcome)+'</span></div>'+
+   '<dl>'+field('Source file',f.name)+
+   (!before&&!omitted?field('Episode assignment',f.a?number(f)+(f.title?' · '+f.title:''):'Not assigned'):'')+
+   (target&&!historical&&!omitted?field(d.state==='verified'?'Saved file':'Planned destination',target):'')+
+   (f.quarantine?field('Quarantine location',f.quarantine):'')+
+   field('Scanned runtime',f.sec?duration(f.sec)+' · '+f.sec+' seconds':null)+
+   (!before?field('Measured runtime',recorded?duration(f.duration)+' · '+f.duration+' seconds':null)+
+    field('Size at verification',size(f.stamp?.[2]))+
+    field('Video / runtime check',recorded?'Passed when verified':'No successful check recorded'):'')+
+   (f.reason?field('Observation',f.reason):'')+'</dl></article>';
+ };
+ const key=h(active.id+'/'+d.id);
+ return '<details class="file-inspection" data-inspection="'+key+'"'+(d.state==='verified'?' open':'')+'><summary>Files & checks · '+saved+' '+(d.state==='verified'?'saved':'selected')+' · '+(excluded.length+skipped.length+files.filter(f=>f.skip).length)+' excluded</summary>'+
+  '<p class="sub">Recorded checks confirm video and runtime, not episode identity or story order. Files are not rescanned here. Original RAW folders may have been cleaned up after saving.</p>'+
+  '<dl class="file-locations">'+(d.raw?field('Original RAW folder',d.raw):'')+field('Completed folder',data.root+active.folder+'/')+'</dl>'+
+  (files.length?files.map(f=>row(f,'file')).join(''):'<p class="sub">No output file records for this attempt.</p>')+
+  (excluded.length?'<h3>Excluded outputs</h3>'+excluded.map(f=>row(f,'excluded')).join(''):'')+
+  (skipped.length?'<h3>Skipped before copying</h3>'+skipped.map(f=>row(f,'scan')).join(''):'')+
+  (d.attempts?.length?'<h3>Previous attempts</h3>'+d.attempts.map((a,i)=>'<details class="attempt-record" data-inspection="'+key+'/'+i+'"><summary>Attempt '+(i+1)+(a.job?' · Job #'+h(a.job):'')+'</summary><dl>'+field('Disc label',a.label||a.probe)+field('Result',a.reason)+field('RAW folder',a.raw)+'</dl>'+
+   (a.files?.length?a.files.map(f=>row(f,'attempt')).join(''):'<p class="sub">This older attempt did not retain a file list. Its RAW folder may still contain files.</p>')+'</details>').join(''):'')+'</details>';
 }
 function episodeProgress(d,f){
  const p=f.progress||{stage:f.skip?'Excluded · retained in RAW':d.state==='verified'?'Saved & verified':'Waiting for scan',bytes:null};
