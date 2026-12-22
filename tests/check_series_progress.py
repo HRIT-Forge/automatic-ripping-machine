@@ -9,6 +9,23 @@ from series_guide.progress import annotate  # noqa: E402
 
 
 class Progress(unittest.TestCase):
+    def test_alternate_names_report_progress_without_changing_episode_mapping(self):
+        with TemporaryDirectory() as tmp:
+            raw = Path(tmp) / "job"
+            raw.mkdir()
+            (raw / "B9_t00.mkv").write_bytes(b"copying")
+            item = dict(name="title_t00.mkv", a=1, b=1)
+            state = dict(discs=[dict(state="ripping", raw=str(raw), files=[item])])
+            annotate(state, tmp)
+            self.assertEqual(item["progress"]["bytes"], 7)
+            self.assertEqual(item["progress"]["status"], "writing")
+            self.assertEqual(item["name"], "title_t00.mkv")
+            self.assertEqual(item["a"], 1)
+            self.assertNotIn("duration", item)
+            (raw / "other_t00.mkv").write_bytes(b"ambiguous")
+            annotate(state, tmp)
+            self.assertIsNone(item["progress"]["bytes"])
+
     def test_output_bytes_and_verification_are_separate(self):
         with TemporaryDirectory() as tmp:
             raw = Path(tmp) / "job"

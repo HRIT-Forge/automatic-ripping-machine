@@ -38,9 +38,9 @@ def suggest_episodes(state, disc):
             f["suggestion"] = dict(s=disc["s"], a=n, b=n, title=guide[str(n)])
 
 
-def observe(item, raw, safe, phase):
+def observe(item, raw, safe, phase, output_name=None):
     observed = dict(stage="Waiting", bytes=None, status="waiting", expected_bytes=item.get("expected_bytes") or None)
-    name = item.get("name", "")
+    name = output_name or item.get("name", "")
     if safe and name and Path(name).name == name:
         try:
             info = (raw / name).lstat()
@@ -65,6 +65,7 @@ def observe(item, raw, safe, phase):
 
 
 def annotate(state, raw_root):
+    from .worker import match_output_names
     if not state:
         return
     root = Path(raw_root).resolve()
@@ -74,8 +75,15 @@ def annotate(state, raw_root):
         suggest_episodes(state, disc)
         raw = Path(disc.get("raw") or ".")
         safe = not raw.is_symlink() and raw.resolve().parent == root
+        matched = {}
+        if safe:
+            try:
+                present = {p.name for p in raw.iterdir() if p.suffix.lower() == ".mkv"}
+                matched = match_output_names(disc.get("files", []), present)
+            except (OSError, ValueError):
+                pass  # Keep exact-name observations if the directory or scan is unavailable.
         for item in disc.get("files", []):
-            item["progress"] = observe(item, raw, safe, disc["state"])
+            item["progress"] = observe(item, raw, safe, disc["state"], matched.get(item.get("name")))
         present = [f for f in disc.get("files", []) if not f.get("skip") and f.get("sec")
                    and f["progress"]["bytes"]]
         if len(present) >= 3 and disc["state"] != "ripping":
