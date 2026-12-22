@@ -313,11 +313,10 @@ function applyLoadingResult(result){
  if(dirty){data=result;active=data.current;last=JSON.stringify(result);board(true);}
  else view(result,result.current?.loading?.queue[0]||selected);
 }
-async function openNextTray(){
- const d=loadingDisc();
+async function openNextTray(d=loadingDisc(),switchGuide=false){
  if(!d||d.state!=='insert'||document.hidden||modal.open)return;
  guideOwner=null;
- const result=await api('open_next',{id:active.id,run:active.loading?.run,disc:d.id,s:d.s,d:d.d,attempt:d.attempts?.length||0});
+ const result=await api('open_next',{id:active.id,run:active.loading?.run,switch:switchGuide,disc:d.id,s:d.s,d:d.d,attempt:d.attempts?.length||0});
  guideOwner=result.current.loading?.run;
  applyLoadingResult(result);
 }
@@ -452,6 +451,7 @@ function detail(){
   }).join('');
   if(review)content+='<div class="actions">'+btn('approve','Confirm assignments & save','primary')+'<small>Excluded originals stay in RAW.</small></div>';
  }else content='<p class="blank">'+h(d.state==='insert'?'Waiting for '+discName(d)+' in '+badge(d.drive)+'.':'Waiting for the disc scan.')+'</p>';
+ if(d.state==='insert'&&!d.attempts?.length)content+='<div class="recovery-actions">'+btn('loadSelected','Load this disc in '+h(badge(d.drive)),'primary')+'</div>';
  $('#detail').innerHTML='<div class="cardhead"><div><h2>'+discName(d)+'</h2><div class="sub">'+h(d.drive?badge(d.drive):'Not assigned to a bay')+'</div></div>'+tag(d.state)+'</div>'+content+fileInspection(d);
 }
 
@@ -593,6 +593,7 @@ document.addEventListener('click',event=>{
  task(async()=>{
  switch(action){
   case 'guideTrays':await openNextTray();break;
+  case 'loadSelected':await openNextTray(disc,true);break;
   case 'insertOne':{
    applyLoadingResult(await api('insert_one',{disc:loadingDisc().id}));
    if(active.loading&&!active.loading.tray&&!modal.open&&guideOwner===active.loading.run)await openNextTray();

@@ -335,10 +335,38 @@ class Guide(unittest.TestCase):
                 self.store.retry(*token, lambda: self.drives)
             self.assertEqual(self.store.view()[0], before)
         self.request(1)
-        with patch.object(tray, "eject_rejected") as eject:
-            with self.assertRaisesRegex(ValueError, "Stop guiding"):
-                self.store.retry(*token, lambda: self.drives)
-            eject.assert_not_called()
+        old_run = self.loading()["run"]
+        with patch.object(tray, "eject_rejected", return_value="requested") as eject:
+            self.store.retry(*token, lambda: self.drives)
+            eject.assert_called_once_with(self.paths[1])
+        self.assertNotEqual(self.loading()["run"], old_run)
+        self.assertEqual(self.loading()["queue"], [2])
+        self.assertEqual(self.store.view()[0]["discs"][0]["state"], "insert")
+
+    def test_explicit_switch_preserves_other_jobs_and_rejects_stale_guide(self):
+        self.request(1)
+        old_run = self.loading()["run"]
+        self.request(2, old_run, switch=True)
+        switched = self.loading()["run"]
+        self.assertNotEqual(switched, old_run)
+        self.assertEqual(self.loading()["queue"], [2, 1, 3])
+        before = self.store.view()[0]
+        with self.assertRaises(ValueError):
+            self.request(3, old_run, switch=True)
+        self.assertEqual(self.store.view()[0], before)
+        token = self.store.claim(self.paths[1], 92, "TAXI_S1D2")
+        self.store.begin_load(token)
+        self.request(3, switched, switch=True)
+        self.assertEqual(self.store.view()[0]["discs"][1]["state"], "checking")
+        self.assertEqual(self.loading()["queue"], [3, 1])
+
+    def test_switch_failure_keeps_previous_guide(self):
+        self.request(1)
+        before = self.store.view()[0]
+        self.hardware.side_effect = ValueError("Tray occupied")
+        with self.assertRaisesRegex(ValueError, "occupied"):
+            self.request(2, self.loading()["run"], switch=True)
+        self.assertEqual(self.store.view()[0], before)
 
 
 if __name__ == "__main__":

@@ -114,7 +114,14 @@ class Store:
             if not state["active"]:
                 raise ValueError("Resume this session first.")
             run = state.get("loading")
-            if not run:
+            if request.get("switch"):
+                if request.get("run") != (run["run"] if run else None):
+                    raise ValueError("The loading guide changed. Refresh the drive list.")
+                requested = pick(state, request.get("disc"))
+                queue = [requested["id"]] + [d["id"] for d in state["discs"]
+                                             if d["state"] == "insert" and d is not requested]
+                run = state["loading"] = dict(run=secrets.token_hex(12), queue=queue, tray=None)
+            elif not run:
                 if request.get("run"):
                     raise ValueError("This loading guide has ended.")
                 queue = [d["id"] for d in state["discs"] if d["state"] == "insert"]
@@ -209,9 +216,6 @@ class Store:
         pending = disc["state"] == "insert"
         if not state["active"]:
             raise ValueError("Resume the session before retrying.")
-        loading = state.get("loading")
-        if loading and not (pending and loading["queue"] == [disc["id"]]):
-            raise ValueError("Stop guiding the other bays before requesting this disc again.")
         if mode not in {"all", "missing"}:
             raise ValueError("Choose a full or missing-title retry.")
         if pending and (disc.get("job") is not None or not disc.get("attempts")):
