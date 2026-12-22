@@ -302,6 +302,23 @@ class Guide(unittest.TestCase):
             self.store.retry(*token, lambda: self.drives, drive=self.paths[0])
         self.assertEqual(self.store.view()[0], before)
 
+    def test_pending_missing_retry_can_change_bay_without_losing_attempt(self):
+        token = self.insert(2, "TAXI_S1D2")
+        with self.store.owned(token, {"checking"}) as (_, disc):
+            disc.update(raw="/raw/old", files=[dict(name="good.mkv", duration=42, stamp=[1, 2, 3, 4])])
+        self.store.blocked(token, "Missing one file")
+        with patch.object(tray, "eject_rejected", return_value="requested"):
+            self.store.retry(*token, lambda: self.drives, "missing")
+        previous = self.store.view()[0]["discs"][1]["attempts"]
+        self.store.retry(self.key, 2, None, lambda: self.drives, "missing", self.paths[0])
+        state, _ = self.store.view()
+        disc = state["discs"][1]
+        self.assertEqual(disc["attempts"], previous)
+        self.assertEqual(disc["retry_source"]["raw"], "/raw/old")
+        self.assertEqual(disc["drive"], self.paths[0])
+        self.assertEqual(state["loading"]["queue"], [2])
+        self.hardware.assert_called_once_with(self.paths[0])
+
     def test_retry_failures_preserve_blocked_attempt(self):
         token = self.insert(2, "TAXI_S1D2")
         self.store.blocked(token, "Missing files")

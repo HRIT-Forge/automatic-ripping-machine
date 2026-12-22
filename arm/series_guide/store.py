@@ -204,16 +204,27 @@ class Store:
                 state.pop("loading")
             disc.update(state="blocked", reason=str(reason)[:750])
 
+    @staticmethod
+    def _retry_attempt(state, disc, mode):
+        pending = disc["state"] == "insert"
+        if not state["active"]:
+            raise ValueError("Resume the session before retrying.")
+        loading = state.get("loading")
+        if loading and not (pending and loading["queue"] == [disc["id"]]):
+            raise ValueError("Stop guiding the other bays before requesting this disc again.")
+        if mode not in {"all", "missing"}:
+            raise ValueError("Choose a full or missing-title retry.")
+        if pending and (disc.get("job") is not None or not disc.get("attempts")):
+            raise ValueError("No pending retry is available for this disc.")
+        previous = disc["attempts"][-1] if pending else {
+            k: disc.get(k) for k in ("job", "raw", "label", "probe", "reason", "files", "drive")}
+        if mode == "missing" and not previous.get("files"):
+            raise ValueError("No saved scan is available for a missing-title retry.")
+        return previous
+
     def retry(self, key, number, job, inventory, mode="all", drive=None):
-        with self.owned((key, number, job), {"blocked"}) as (state, disc):
-            if not state["active"]:
-                raise ValueError("Resume the session before retrying.")
-            if state.get("loading"):
-                raise ValueError("Stop guiding the other bays before requesting this disc again.")
-            if mode not in {"all", "missing"}:
-                raise ValueError("Choose a full or missing-title retry.")
-            if mode == "missing" and not disc.get("files"):
-                raise ValueError("No saved scan is available for a missing-title retry.")
+        with self.owned((key, number, job), {"blocked", "insert"}) as (state, disc):
+            previous = self._retry_attempt(state, disc, mode)
             path = disc["drive"] if drive is None else drive
             drives = [row for row in inventory() if row["path"] == path]
             if (path not in state["drives"] or len(drives) != 1 or drives[0]["busy"]
@@ -228,9 +239,9 @@ class Store:
             for other in state["discs"]:
                 if other is not disc and other["drive"] == path and other["state"] == "insert":
                     other.update(state="queued", drive=None)
-            disc["retry_source"] = dict(raw=disc["raw"], files=disc["files"]) if mode == "missing" else None
-            disc.setdefault("attempts", []).append(
-                {k: disc.get(k) for k in ("job", "raw", "label", "probe", "reason", "files", "drive")})
+            disc["retry_source"] = dict(raw=previous["raw"], files=previous["files"]) if mode == "missing" else None
+            if disc["state"] == "blocked":
+                disc.setdefault("attempts", []).append(previous)
             disc.update(drive=path, state="insert",
                         reason="Insert the requested disc in the open bay and close the tray.",
                         label="", evidence="", files=[], job=None, raw="", probe="", owner=None,

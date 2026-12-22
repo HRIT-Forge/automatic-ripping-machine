@@ -141,7 +141,7 @@ def _recovery_action(op, store, key, data):
         recovery.recheck(store, token, cfg.arm_config, op == "accept_partial")
     else:
         mode = data.get("mode", "all")
-        if mode == "missing":
+        if mode == "missing" and disc["state"] == "blocked":
             recovery.recheck(store, token, cfg.arm_config)
             current, _ = store.view(key)
             if current["discs"][int(data["disc"])-1]["state"] == "review":

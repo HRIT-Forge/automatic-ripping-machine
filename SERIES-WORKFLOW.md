@@ -94,3 +94,5 @@ Use **Exclude file** to leave a file in RAW without an episode name. **Extra** i
 Progress shows written bytes against the scan estimate when available. A smaller-than-neighbor warning is a prompt to inspect, not proof of a damaged file: variable bitrate can explain it. A successful Series check allows the normal job cleanup to eject the disc even when global auto-eject is off; queued work can then advance. Optional sound is enabled explicitly on the current browser page.
 
 Both re-rip actions offer a bay selector, defaulting to the current bay when available. Another compatible, idle bay must be physically empty. A disc waiting for that destination returns to the queue; active and blocked bays cannot be displaced. The failed attempt retains its original bay and RAW path, and only the selected destination tray opens.
+
+A pending re-rip keeps the previous failure visible and retains both bay-selection actions. Redirecting it does not create a duplicate attempt or discard its verified partial files.

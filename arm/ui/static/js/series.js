@@ -387,13 +387,13 @@ function board(keep=false){
  nextPrompt();
 }
 function problemSummary(d){
- const files=d.files.filter(f=>!f.skip),missing=files.filter(f=>f.progress?.status==='missing');
+ const files=(d.files||[]).filter(f=>!f.skip),missing=files.filter(f=>f.progress?.status==='missing');
  const bad=files.filter(f=>f.progress?.status==='partial');
  if(missing.length||bad.length)return [missing.length?missing.length+' of '+files.length+' required files were not written ('+missing.map(f=>f.name).join(', ')+').':'',bad.length?bad.length+' files failed checks ('+bad.map(f=>f.name).join(', ')+').':'','Recheck the saved files or re-rip. All RAW files are kept.'].filter(Boolean).join(' ');
  return d.check_summary||(/^Check RAW[.]/.test(d.reason||'')?'The previous file check failed. Recheck saved files to exclude Play All and update the result. All RAW files are kept.':d.reason)||'This disc needs attention. All RAW files are kept.';
 }
 function nextAction(){
- const problem=active.discs.find(d=>d.state==='blocked'),load=loadingDisc();
+ const problem=active.discs.find(d=>d.state==='blocked'||(d.state==='insert'&&d.attempts?.length)),load=loadingDisc();
  const ready=active.discs.find(d=>d.state==='review');
  const primary=problem||ready;
  return '<section class="box next-action"><div><h2>Next action</h2>'+
@@ -423,6 +423,10 @@ function detail(){
  if(blocked)content='<p class="message blocked">'+h(problemSummary(d))+'</p><div class="recovery-actions">'+
   btn('recheck','Recheck saved files','primary')+btn('retryMissing','Re-rip missing / failed · keep partials')+
   btn('retry','Re-rip disc · keep partials')+btn('acceptPartial','Review available files')+btn('openRaw','Open RAW file list','quiet')+'</div>';
+ else if(d.state==='insert'&&d.attempts?.length){
+  const previous=d.attempts[d.attempts.length-1];
+  content='<p class="message blocked">Previous attempt: '+h(problemSummary(previous))+'</p><p>Re-rip pending in '+h(badge(d.drive))+'. Load the disc there, or choose another empty bay below. Previous RAW files are kept.</p><div class="recovery-actions">'+btn('retryMissing','Re-rip missing / failed · choose bay','primary')+btn('retry','Re-rip disc · choose bay')+'</div>';
+ }
  else if(done)content='<p class="message '+(d.state==='partial'?'review':'verified')+'">'+included.length+' files saved'+(d.state==='partial'?' · some episodes are still missing.':'.')+'</p><ul class="episode-summary">'+included.map(f=>'<li>'+h(number(f)+(f.title?' · '+f.title:''))+'</li>').join('')+'</ul>';
  else if(d.state==='confirming')content='<p class="message review">Confirm the printed disc label in '+h(badge(d.drive))+'.</p>'+btn('confirmLoad','Confirm disc','primary');
  else if(list.length){
