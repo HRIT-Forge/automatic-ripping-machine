@@ -424,6 +424,15 @@ function retryBayOptions(disc){
   !active.discs.some(other=>other.id!==disc.id&&other.drive===d.path&&['replacing','confirming','checking','ripping','verifying','publishing','blocked'].includes(other.state)))
   .sort((a,b)=>bayOrder(a.path,b.path)).map(d=>'<option value="'+h(d.path)+'" '+(d.path===disc.drive?'selected':'')+'>'+h(drive(d.path))+(d.path===disc.drive?' · current bay':'')+'</option>').join('');
 }
+function numberingContext(d){
+ if(d.d===1)return '<p class="review-hint">First disc of Season '+h(d.s)+': episode numbering normally starts at E01. Confirm against the disc.</p>';
+ const previous=active.discs?.find(x=>x.s===d.s&&x.d===d.d-1);
+ if(!previous||!['verified','partial'].includes(previous.state))return '<p class="review-hint">Previous disc (D'+pad(d.d-1)+') has not been saved yet. Its last episode number is not confirmed.</p>';
+ const episodes=(previous.files||[]).filter(f=>!f.skip&&f.s===d.s&&f.a>0);
+ const last=episodes.reduce((n,f)=>Math.max(n,f.b||f.a),0);
+ return '<p class="review-hint">'+(last?'Previous disc (D'+pad(previous.d)+') last saved episode: <b>E'+pad(last)+'</b>.':'Previous disc has no saved episode assignments.')+
+  (previous.state==='partial'?' That disc has missing episodes; preserve their numbering gaps.':'')+' Check the assignments below against your disc.</p>';
+}
 function detail(){
  const d=current();if(!d)return;
  const review=d.state==='review',done=['verified','partial'].includes(d.state),blocked=d.state==='blocked';
@@ -439,7 +448,7 @@ function detail(){
  else if(done)content='<p class="message '+(d.state==='partial'?'review':'verified')+'">'+included.length+' files saved'+(d.state==='partial'?' · some episodes are still missing.':'.')+'</p><ul class="episode-summary">'+included.map(f=>'<li>'+h(number(f)+(f.title?' · '+f.title:''))+'</li>').join('')+'</ul>';
  else if(d.state==='confirming')content='<p class="message review">Confirm the printed disc label in '+h(badge(d.drive))+'.</p>'+btn('confirmLoad','Confirm disc','primary');
  else if(list.length){
-  if(review)content+=(d.incomplete?'<p class="message blocked">Missing or failed files will be skipped. Keep their episode-number gaps; the manual follow-up report records them.</p>':'')+'<p class="message review">Confirm episode order. Excluded files stay in RAW; they are not extras.</p>'+
+  if(review)content+=numberingContext(d)+(d.incomplete?'<p class="message blocked">Missing or failed files will be skipped. Keep their episode-number gaps; the manual follow-up report records them.</p>':'')+'<p class="message review">Confirm episode order. Excluded files stay in RAW; they are not extras.</p>'+
    (list.some(f=>f.suggestion)?'<p class="review-hint">Suggestions use the preceding disc and aired episode guide. DVD order may differ.</p>':'');
   content+=list.map((f,i)=>{
    const shown=f.suggestion&&!f.skip?{...f,...f.suggestion,unresolved:false}:f;
@@ -491,11 +500,12 @@ function fileInspection(d){
 function episodeProgress(d,f){
  const p=f.progress||{stage:f.skip?'Excluded · stays in RAW':'Awaiting checks',bytes:null};
  if(f.skip)return '';
- const size=n=>(n/1048576).toLocaleString(undefined,{maximumFractionDigits:1})+' MiB';
  const expected=p.expected_bytes;
- const text=p.bytes==null?'':expected?size(p.bytes)+' / '+size(expected)+' expected':size(p.bytes)+' · expected size unavailable';
- const bar=expected&&p.bytes!=null?'<progress max="'+expected+'" value="'+Math.min(expected,p.bytes)+'" aria-label="Written bytes versus scanned estimate"></progress>':'';
- return '<div class="episode-progress"><span>'+h(p.stage)+'</span>'+(text?'<small>'+h(text)+'</small>':'')+bar+(p.warning?'<small class="size-warning">'+h(p.warning)+'</small>':'')+'</div>';
+ const writing=p.status==='writing';
+ const bar=writing?'<progress'+(expected&&p.bytes!=null?' max="'+expected+'" value="'+Math.min(expected,p.bytes)+'"':'')+' aria-label="File copying progress"></progress>':'';
+ const unusuallySmall=!writing&&p.bytes>0&&expected>0&&p.bytes<expected*.6;
+ const warning=unusuallySmall?'Much smaller than the disc scan suggests. Check playback and runtime before saving; this may be incomplete or a different title.':p.warning;
+ return '<div class="episode-progress"><span>'+h(p.stage)+'</span>'+bar+(warning?'<small class="size-warning">'+h(warning)+'</small>':'')+'</div>';
 }
 
 function filename(d,f){
