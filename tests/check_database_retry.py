@@ -1,5 +1,6 @@
 """Exercise the real ORM retry helpers against an actual SQLite write lock."""
 import ast
+from contextlib import closing
 import logging
 from pathlib import Path
 import sqlite3
@@ -92,6 +93,16 @@ class DatabaseRetry(unittest.TestCase):
             self.lock.execute("BEGIN IMMEDIATE")
             self.lock.execute("UPDATE job SET title=? WHERE job_id=16", ("second bay wrote",))
             self.lock.commit()
+            # All eight bays can independently persist work while optical I/O runs.
+            from concurrent.futures import ThreadPoolExecutor
+
+            def other_bay(number):
+                with closing(sqlite3.connect(self.path, timeout=2)) as connection, connection:
+                    connection.execute("INSERT INTO job (job_id,status,title) VALUES (?,?,?)",
+                                       (100+number, "ripping", "Bay " + str(number)))
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                list(pool.map(other_bay, range(1, 9)))
+            self.assertEqual(self.lock.execute("SELECT count(*) FROM job WHERE job_id>100").fetchone()[0], 8)
             copied.append(True)
             return iter(())
 
