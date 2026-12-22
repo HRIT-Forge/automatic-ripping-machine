@@ -36,6 +36,10 @@ main{padding:27px 0 12px;min-height:calc(100vh - 155px)}
 .queue{padding:15px 20px;margin-bottom:18px}.legend{gap:15px}.cell{gap:6px;white-space:nowrap}.stats{gap:18px;flex-wrap:wrap}
 .strip{display:flex;gap:7px;align-items:center;margin-top:13px;overflow:auto;padding:3px 3px 6px;scrollbar-width:thin}
 .strip button{border-radius:8px;min-width:39px;height:36px;padding:5px 8px;font-size:14px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.strip .ripping::before{content:"";display:inline-block;width:11px;height:11px;margin-right:6px;vertical-align:-1px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:queue-ripping 2.4s linear infinite}
+.strip .checking::before{content:"…";margin-right:4px}
+@keyframes queue-ripping{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.strip .ripping::before{animation:none;border-right-color:currentColor;background:currentColor;box-shadow:inset 0 0 0 3px white}}
 .strip b{font:600 12px var(--mono);color:var(--dim);padding:0 4px 0 15px}
 .strip b:first-child{padding-left:0}
 .grid{display:grid;grid-template-columns:minmax(330px, .86fr) minmax(0,1.32fr);gap:18px;align-items:start}
