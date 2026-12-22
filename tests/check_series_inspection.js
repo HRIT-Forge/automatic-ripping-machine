@@ -41,3 +41,17 @@ assert.match(editor,/type="checkbox" class="exclude-file"[^>]*checked/);
 assert.match(editor,/> Exclude file/);assert.match(editor,/>Extra<\/button>/);
 assert.match(editor,/Advanced assignment/);
 console.log('Passed concise failures and separate exclude/extra controls.');
+
+vm.runInContext(`
+active={media:'bd',drives:['/dev/sr0','/dev/sr1','/dev/sr2','/dev/sr3','/dev/sr4'],discs:[
+{id:1,drive:'/dev/sr0',state:'blocked'}, {id:2,drive:'/dev/sr1',state:'insert'},
+{id:3,drive:'/dev/sr2',state:'ripping'}]};
+data.drives=[{path:'/dev/sr0',name:'Bay 1',bd:true},{path:'/dev/sr1',name:'Bay 2',bd:true},
+{path:'/dev/sr2',name:'Bay 3',bd:true},{path:'/dev/sr3',name:'Bay 4',bd:false},
+{path:'/dev/sr4',name:'Bay 5',bd:true,busy:true}];
+`,context);
+html=vm.runInContext('retryBayOptions(active.discs[0])',context);
+assert.match(html,/value="\/dev\/sr0" selected/);
+assert.match(html,/value="\/dev\/sr1"/);
+assert.doesNotMatch(html,/sr2|sr3|sr4/);
+console.log('Passed retry bay defaults, waiting bays, busy bays and media compatibility.');

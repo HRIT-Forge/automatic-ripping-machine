@@ -146,7 +146,7 @@ def _recovery_action(op, store, key, data):
             current, _ = store.view(key)
             if current["discs"][int(data["disc"])-1]["state"] == "review":
                 return jsonify(snapshot(store, key))
-        store.retry(*token, inventory, mode)
+        store.retry(*token, inventory, mode, data.get("drive"))
     return None
 
 

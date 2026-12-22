@@ -408,6 +408,13 @@ function episodeEditor(d,f,i){
   '<div class="file-choices"><label><input type="checkbox" class="exclude-file" data-i="'+i+'" '+(f.skip?'checked':'')+' '+(locked?'disabled':'')+'> Exclude file</label>'+btn('setExtra','Extra',value==='X'?'small primary':'small','data-i="'+i+'" '+(locked?'disabled':''))+'</div>'+
   '<details><summary>Advanced assignment</summary><input aria-label="Episode or extra for track '+(i+1)+'" class="mapping" maxlength="9" placeholder="Episode or range" value="'+h(value)+'" '+(locked?'readonly':'')+'><small>Episode range, X for extra, SKIP to exclude.</small></details></div>';
 }
+function retryBayOptions(disc){
+ const format=String(disc.format||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+ const bd=format.includes('bluray')||/^(bd|uhd)/.test(format)||(!format.startsWith('dvd')&&active.media==='bd');
+ return data.drives.filter(d=>active.drives.includes(d.path)&&!d.busy&&!d.offline&&(!bd||d.bd)&&
+  !active.discs.some(other=>other.id!==disc.id&&other.drive===d.path&&['replacing','confirming','checking','ripping','verifying','publishing','blocked'].includes(other.state)))
+  .sort((a,b)=>bayOrder(a.path,b.path)).map(d=>'<option value="'+h(d.path)+'" '+(d.path===disc.drive?'selected':'')+'>'+h(drive(d.path))+(d.path===disc.drive?' · current bay':'')+'</option>').join('');
+}
 function detail(){
  const d=current();if(!d)return;
  const review=d.state==='review',done=['verified','partial'].includes(d.state),blocked=d.state==='blocked';
@@ -637,10 +644,15 @@ document.addEventListener('click',event=>{
   case 'approve':{const rows=changes(true);const result=await api('approve',{id,disc:selected,job:disc.job,changes:rows});view(result);message('Disc approved. '+rows.filter(f=>!f.skip).length+' files saved; skipped titles remain in RAW.');break;}
   case 'retryMissing':
   case 'retry': {
-   const result=await api('retry',{id,disc:selected,job:disc.job,mode:action==='retryMissing'?'missing':'all'});
-   guideOwner=null;applyLoadingResult(result);
+   const options=retryBayOptions(disc);
+   showDialog('Choose a bay for the re-rip','<p>'+h(discName(disc))+' · Previous RAW files are kept.</p>'+
+    (options?'<label>Re-rip bay<select id="retryBay">'+options+'</select></label><p>Use an empty bay. Any disc waiting for that bay goes back into the queue.</p>'+btn('confirmRetry','Open selected bay','primary','data-mode="'+(action==='retryMissing'?'missing':'all')+'"'):'<p>No compatible bays are available. Wait for a bay to finish.</p>'));break;}
+  case 'confirmRetry': {
+   const path=$('#retryBay').value;
+   const result=await api('retry',{id,disc:selected,job:disc.job,drive:path,mode:target.dataset.mode});
+   modal.close();guideOwner=null;applyLoadingResult(result);
    if(result.current.discs.find(d=>d.id===selected)?.state==='review'){message('All required files passed. Review the episode assignments.');break;}
-   message('Load '+discName(disc)+' into '+drive(disc.drive)+' and close the tray. Previous RAW files are preserved.');
+   message('Load '+discName(disc)+' into '+drive(path)+' and close the tray. Previous RAW files are preserved.');
    $('.load-guide')?.scrollIntoView({behavior:'smooth',block:'center'});break;}
   case 'recheck':case 'acceptPartial':{
    view(await api(action==='recheck'?'recheck':'accept_partial',{id,disc:selected,job:disc.job}),selected);break;}

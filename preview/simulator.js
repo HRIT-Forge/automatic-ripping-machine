@@ -154,7 +154,10 @@ window.armSeriesDemo=async(op,p)=>{
  if(op==='retry'){
   if(!d||d.state!=='blocked'||d.job!==p.job)throw Error('The requested disc changed.');
   if(active.loading)throw Error('Stop guiding the other bays before requesting this disc again.');
-  Object.assign(d,{state:'insert',label:'',job:null,evidence:'',reason:'Insert the requested disc in the open bay and close the tray.'});
+  const path=p.drive||d.drive;
+  if(!active.drives.includes(path)||active.discs.some(other=>other!==d&&other.drive===path&&['ripping','checking','confirming','blocked'].includes(other.state)))throw Error('The selected bay is unavailable.');
+  for(const other of active.discs)if(other!==d&&other.drive===path&&other.state==='insert')Object.assign(other,{state:'queued',drive:null});
+  Object.assign(d,{drive:path,state:'insert',label:'',job:null,evidence:'',reason:'Insert the requested disc in the open bay and close the tray.'});
   active.loading={run:'retry-'+Date.now(),queue:[d.id],tray:'requested'};
  }
  if(op==='simulate'){

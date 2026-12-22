@@ -253,6 +253,55 @@ class Guide(unittest.TestCase):
         self.assertIsNone(self.loading())
         self.hardware.assert_not_called()
 
+    def test_retry_in_another_bay_preserves_raw_and_requeues_waiting_disc(self):
+        for mode in ("all", "missing"):
+            with self.subTest(mode=mode):
+                token = self.insert(2, "TAXI_S1D2")
+                with self.store.owned(token, {"checking"}) as (_, disc):
+                    disc.update(raw="/raw/old", files=[dict(name="partial.mkv")])
+                self.store.blocked(token, "Read error")
+                with patch.object(tray, "eject_rejected") as eject:
+                    self.store.retry(*token, lambda: self.drives, mode, self.paths[0])
+                    eject.assert_not_called()
+                self.hardware.assert_called_with(self.paths[0])
+                state, _ = self.store.view()
+                self.assertEqual(state["discs"][0]["state"], "queued")
+                self.assertIsNone(state["discs"][0]["drive"])
+                disc = state["discs"][1]
+                self.assertEqual(disc["drive"], self.paths[0])
+                self.assertEqual(disc["attempts"][-1]["drive"], self.paths[1])
+                self.assertEqual(disc["attempts"][-1]["raw"], "/raw/old")
+                self.assertEqual(bool(disc["retry_source"]), mode == "missing")
+                self.assertEqual(state["loading"]["queue"], [2])
+                with self.store.update(self.key) as state:
+                    state.pop("loading")
+                    state["discs"][0].update(state="insert", drive=self.paths[0])
+                    state["discs"][1].update(state="insert", drive=self.paths[1])
+
+    def test_other_retry_bay_rejects_occupied_busy_incompatible_and_failed_open(self):
+        token = self.insert(2, "TAXI_S1D2")
+        self.store.blocked(token, "Read error")
+        before = self.store.view()[0]
+        for state_name in ("ripping", "blocked"):
+            with self.store.update(self.key) as state:
+                state["discs"][0]["state"] = state_name
+            unchanged = self.store.view()[0]
+            with self.assertRaises(ValueError):
+                self.store.retry(*token, lambda: self.drives, drive=self.paths[0])
+            self.assertEqual(self.store.view()[0], unchanged)
+        with self.store.update(self.key) as state:
+            state["discs"][0]["state"] = "insert"
+        for changes in (dict(busy=True), dict(bd=False), dict(path="/dev/sr99")):
+            rows = [dict(d, **changes) if d["path"] == self.paths[0] else d for d in self.drives]
+            with self.assertRaises(ValueError):
+                self.store.retry(*token, lambda: rows, drive=self.paths[0])
+            self.assertEqual(self.store.view()[0], before)
+        self.hardware.assert_not_called()
+        self.hardware.side_effect = ValueError("Bay contains a disc")
+        with self.assertRaisesRegex(ValueError, "contains a disc"):
+            self.store.retry(*token, lambda: self.drives, drive=self.paths[0])
+        self.assertEqual(self.store.view()[0], before)
+
     def test_retry_failures_preserve_blocked_attempt(self):
         token = self.insert(2, "TAXI_S1D2")
         self.store.blocked(token, "Missing files")
