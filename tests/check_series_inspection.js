@@ -64,3 +64,8 @@ assert.match(rendered.innerHTML,/Previous attempt: Missing B4_t03.mkv/);
 assert.match(rendered.innerHTML,/Re-rip missing \/ failed · choose bay/);
 assert.match(rendered.innerHTML,/Skip missing \/ failed files · review the rest/);
 console.log('Passed pending-retry error visibility, bay selection and skip action.');
+
+context.disc={files:[],reason:"This Session transaction has been rolled back. database is locked"};
+html=vm.runInContext('problemSummary(disc)',context);
+assert.match(html,/application error, not a disc-read failure/);
+assert.doesNotMatch(html,/Session.rollback|UPDATE job/);

@@ -387,6 +387,7 @@ function board(keep=false){
  nextPrompt();
 }
 function problemSummary(d){
+ if(/database is locked|Session[.]rollback|transaction has been rolled back/i.test(d.reason||''))return 'ARM could not update its job database because another operation held a write lock. This is an application error, not a disc-read failure. Once the bay is idle, retry the disc. Existing RAW files are kept.';
  const files=(d.files||[]).filter(f=>!f.skip),missing=files.filter(f=>f.progress?.status==='missing');
  const bad=files.filter(f=>f.progress?.status==='partial');
  if(missing.length||bad.length)return [missing.length?missing.length+' of '+files.length+' required files were not written ('+missing.map(f=>f.name).join(', ')+').':'',bad.length?bad.length+' files failed checks ('+bad.map(f=>f.name).join(', ')+').':'','Recheck the saved files or re-rip. All RAW files are kept.'].filter(Boolean).join(' ');

@@ -687,17 +687,16 @@ def database_updater(args, job, wait_time=90):
     if not isinstance(args, dict):
         db.session.rollback()
         return False
-    # Loop through our args and try to set any of our job variables
-    for (key, value) in args.items():
-        setattr(job, key, value)
-        logging.debug(f"ID:{job.job_id} {key}={value}:{type(value)}")
-
-    for i in range(wait_time):  # give up after the users wait period in seconds
+    for i in range(wait_time):  # bounded retries, with a fresh transaction after failure
         try:
+            # Rollback expires ORM attributes, so reapply the update on every attempt.
+            for key, value in args.items():
+                setattr(job, key, value)
             db.session.commit()
             logging.debug("successfully written to the database")
             return True
         except Exception as error:
+            db.session.rollback()
             if "locked" in str(error):
                 time.sleep(1)
                 logging.debug(f"database is locked - try {i}/{wait_time}")
@@ -723,6 +722,7 @@ def database_adder(obj_class):
             logging.debug(f"successfully written {type(obj_class).__name__} to the database")
             return True
         except Exception as error:
+            db.session.rollback()
             if "locked" in str(error):
                 time.sleep(1)
                 logging.debug(f"database is locked - try {i}/90")

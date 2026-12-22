@@ -490,6 +490,23 @@ class DirectMKV(unittest.TestCase):
         self.assertEqual({p.name for p in self.final.iterdir()}, {"Show-S01E01.mkv", "Show-S01E02.mkv"})
         self.assertEqual(store.view()[0]["discs"][0]["state"], "verified")
 
+    def test_series_refuses_to_copy_when_job_status_cannot_be_committed(self):
+        from arm.series_guide import worker
+        store = MagicMock()
+        store.claim.return_value = ("session", 1, 99)
+        store.owned.return_value.__enter__.return_value = (
+            dict(title="Taxi", year="1978", media="bd"), dict(s=3, d=3, format="Blu-ray"))
+        self.job.label = "TAXI"
+        with patch.object(worker, "Store", return_value=store), \
+                patch.object(worker, "process_identity", return_value=[1, 2]), \
+                patch.object(worker, "wait_for_load"), patch.object(worker.shutil, "which", return_value="ffprobe"), \
+                patch.object(utils, "database_updater", return_value=False), \
+                patch.object(makemkv, "makemkv") as process:
+            with self.assertRaisesRegex(utils.RipperException, "database remained locked"):
+                worker.run(self.job, dict(DBFILE="unused"))
+            process.assert_not_called()
+            store.blocked.assert_called_once()
+
     def test_replacement_cancels_worker_before_processing(self):
         from arm.series_guide import worker
         from arm.series_guide.store import ReplacementRequested

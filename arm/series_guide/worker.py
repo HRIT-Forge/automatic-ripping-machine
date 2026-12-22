@@ -317,8 +317,9 @@ def run(job, config):
             raise ValueError("ffprobe is required to verify series files.")
         job._series = dict(store=store, token=token, titles={})
         # A unique raw leaf lets simultaneous jobs keep the same series title.
-        utils.database_updater(dict(title=title, year=session["year"],
-                                    video_type="series", status=JobState.VIDEO_RIPPING.value), job)
+        if utils.database_updater(dict(title=title, year=session["year"],
+                                       video_type="series", status=JobState.VIDEO_RIPPING.value), job) is False:
+            raise ValueError("ARM job database remained locked. No titles were copied; retry when the bay is idle.")
         raw = makemkv.makemkv(job)
         if verify(store, token, raw, config):
             path = publish(store, token, config)
