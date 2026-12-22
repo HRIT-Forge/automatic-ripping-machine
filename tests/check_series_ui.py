@@ -35,6 +35,17 @@ class SeriesViews(unittest.TestCase):
                                          MAXLENGTH=99999, DISABLE_LOGIN=False, RAW_PATH="/test/raw/")
         self.drives = self.views.SystemDrives.query.order_by.return_value.all
 
+    def test_recorded_sizes_require_matching_runtime(self):
+        self.views.Job.query.filter_by.return_value.first.return_value = SimpleNamespace(tracks=[
+            SimpleNamespace(track_number=0, filesize=1200, length=1477),
+            SimpleNamespace(track_number=1, filesize=9000, length=999),
+            SimpleNamespace(track_number=2, filesize=1000, length=None)])
+        files = [dict(index=i, sec=1477) for i in range(3)]
+        self.views._recorded_sizes(dict(discs=[dict(job=1, files=files)]))
+        self.assertEqual(files[0]["expected_bytes"], 1200)
+        self.assertNotIn("expected_bytes", files[1])
+        self.assertNotIn("expected_bytes", files[2])
+
     def test_inventory_uses_configured_names_and_mounts(self):
         self.drives.return_value = [
             drive("/dev/sr9", name="Top shelf", bd=True), drive("/dev/sr0", status="ripping"),

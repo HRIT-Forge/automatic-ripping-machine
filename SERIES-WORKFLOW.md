@@ -28,7 +28,7 @@ Keep the Series page visible. This guide covers the current group of waiting dri
 
 The Linux server checks ARM availability and the optical device identity. It requests opening only after the drive reports an empty tray. A tray reported open needs no further command. If a drive cannot report a reliable status or ARM lacks permission, check that drive and load it manually. The controls never close a tray. ARM's normal post-rip ejection settings are independent.
 
-For a **Check disc** failure, **Request this disc again** opens that disc's assigned bay, including ejecting a failed disc still inside, and displays the bay, season and disc to insert. There is no separate Start guided loading step. This retry guides only that one bay. Previous RAW files and the failed attempt's file list are preserved. A busy or unavailable bay is refused; an opening failure leaves the disc blocked so the action can be retried. Stop any other loading guide before requesting a retry.
+For a **Check disc** failure, **Re-rip (keep partials)** opens that disc's assigned bay, including ejecting a failed disc still inside, and displays the bay, season and disc to insert. There is no separate Start guided loading step. This retry guides only that one bay. Previous RAW files and the failed attempt's file list are preserved. A busy or unavailable bay is refused; an opening failure leaves the disc blocked so the action can be retried. Stop any other loading guide before requesting a retry.
 
 ## How the server workflow differs
 
@@ -69,11 +69,11 @@ python3 -B tests/check_series_ui.py
 node tests/check_taxi_preview.js
 ```
 
-For a mismatched or unlabeled disc, choose **Eject and replace disc** in its confirmation dialog. The waiting worker cancels that attempt and opens only that bay. The season/disc assignment and guided-loading position stay reserved for the replacement. A stale dialog cannot eject a newer job. If ejection fails, check the bay and use **Request this disc again**.
+For a mismatched or unlabeled disc, choose **Eject and replace disc** in its confirmation dialog. The waiting worker cancels that attempt and opens only that bay. The season/disc assignment and guided-loading position stay reserved for the replacement. A stale dialog cannot eject a newer job. If ejection fails, check the bay and use **Re-rip (keep partials)**.
 
 The Series detail panel shows output progress per track/episode: waiting, output started with bytes written, awaiting verification, verified awaiting save, and saved/verified. File existence does not mean a successful copy. Output sizes are observations, not percentages; proposed episode names remain subject to the usual mapping review.
 
-Select a completed disc in the queue to inspect **Files & checks**, expanded by default. Each output shows its source filename, saved path, episode assignment, scanned and measured runtimes, size at verification, and recorded check result. Excluded outputs show their quarantine paths when recorded; titles skipped before copying are listed separately. Previous attempts expose their RAW paths, failure reasons and retained file lists. Older attempts without a retained list say so explicitly. These are historical records, not a fresh filesystem scan or proof of episode identity. Expanding an attempt or collapsing the inspector survives dashboard refreshes in the current page.
+Select a completed disc in the queue for a short episode summary. Expand **Details · files & checks** to inspect the recorded evidence. Each output shows its source filename, saved path, episode assignment, scanned and measured runtimes, size at verification, and recorded check result. Excluded outputs show their quarantine paths when recorded; titles skipped before copying are listed separately. Previous attempts expose their RAW paths, failure reasons and retained file lists. Older attempts without a retained list say so explicitly. These are historical records, not a fresh filesystem scan or proof of episode identity. Expanding an attempt or collapsing the inspector survives dashboard refreshes in the current page.
 
 Active Rips displays each drive's configured name and description alongside its device path. Job actions wrap horizontally along the bottom of each card.
 
@@ -82,3 +82,13 @@ Series title selection now omits a likely **Play All** title before copying when
 For files already in RAW, enter **SKIP** in a review row to exclude it from publication and episode numbering. Skipped originals remain in RAW even when normal raw cleanup is enabled. **Renumber in order** ignores SKIP rows. A title already written by a partial publication cannot be skipped or renamed on retry; reconcile that saved output separately. This update does not remove previously published combined files.
 
 Series verification accepts alternate MakeMKV prefixes, such as scanned `B1_t00.mkv` and actual `title_t00.mkv`, only when the numeric title suffix has a unique match and the actual file passes video and runtime checks. The actual filename is retained for publication, with the scanned name and matching observation shown in **Files & checks**. Alternate names always require episode review. Missing titles, extra or ambiguous files, invalid video, and symlinks still block verification. Successfully checked files remain recorded when another title is missing; a filename match does not fill an episode gap or establish episode identity.
+
+### Simple review and recovery
+
+The **Next action** strip identifies the problem bay or next disc to load. Completed discs show a short summary; technical file checks and the full bay inventory stay collapsed until needed. Failures show their explanation and recovery actions directly.
+
+Use **Exclude file** to leave a file in RAW without an episode name. **Extra** is a separate assignment. Detected Play All titles are excluded from episode assignments and required-file checks, including older failed scans. Episode dropdowns suggest TVmaze order with titles; DVD order can differ, so confirm these suggestions before saving. Advanced text entry supports ranges. Each row previews its output filename.
+
+**Recheck files** verifies the current RAW outputs again. **Re-rip (keep partials)** preserves the previous RAW folder and opens the assigned bay for a new attempt. **Re-rip missing / failed** reuses only unchanged files that pass verification, and requires the new scan to match before copying remaining titles. **Review available files** permits saving verified episodes while retaining missing episode-number gaps; the disc is marked **Saved with gaps**, and all RAW files remain. **Open RAW** lists the files and server folder without modifying them. Failed checks never delete RAW.
+
+Progress shows written bytes against the scan estimate when available. A smaller-than-neighbor warning is a prompt to inspect, not proof of a damaged file: variable bitrate can explain it. A successful Series check allows the normal job cleanup to eject the disc even when global auto-eject is off; queued work can then advance. Optional sound is enabled explicitly on the current browser page.

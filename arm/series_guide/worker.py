@@ -59,7 +59,7 @@ def preflight(job, raw, mode):
         files, confident, note = plan.suggest(session, disc, selected)
         disc["skipped_titles"] = skipped
         if skipped:
-            ctx["selected_indices"] = [t["index"] for t in selected]
+            ctx.setdefault("selected_indices", [t["index"] for t in selected])
             note += " Skipped a likely Play All title before copying; confirm episode order during review."
             confident = False
         if not confident and session["provider"] == "disc":
@@ -78,6 +78,13 @@ def preflight(job, raw, mode):
             except ValueError:
                 confident, note = False, "Conflicting catalog entries. Check episode numbers."
         disc.update(files=files, evidence=evidence, reason=note, state="ripping", exact=confident)
+    if disc.get("retry_source"):
+        from .recovery import reuse_verified
+        needed = reuse_verified(disc, files, raw, {"RAW_PATH": job.config.RAW_PATH})
+        ctx["selected_indices"] = needed
+        ctx["reuse_complete"] = not needed
+        with store.owned(token, {"ripping"}) as (_, row):
+            row.update(files=files, exact=False)
 
 
 def check_video(path, seconds):
@@ -111,45 +118,32 @@ def match_output_names(files, present):
     return matched
 
 
-def verify(store, token, raw_path, config):
-    from arm.ripper import direct_mkv
-    raw = Path(raw_path)
-    if raw.is_symlink() or raw.resolve().parent != Path(config["RAW_PATH"]).resolve():
-        raise ValueError("Unexpected RAW directory.")
+def verify(store, token, raw_path, config, accept_partial=False):
+    from . import outputs
     with store.owned(token, {"ripping"}) as (_, disc):
         disc["state"] = "verifying"
-        files = disc["files"]
-    present = {p.name for p in raw.iterdir() if p.suffix.lower() == ".mkv"}
-    matched = match_output_names(files, present)
-    missing = sorted({f["name"] for f in files} - set(matched))
-    renamed = False
-    for f in files:
-        scanned = f["name"]
-        if scanned not in matched:
-            continue
-        src = raw / matched[scanned]
-        f["stamp"] = list(direct_mkv._stamp(src))
-        f["duration"] = check_video(src, f["sec"])
-        if src.name != scanned:
-            f.update(scan_name=scanned, name=src.name,
-                     match_note="Alternate MakeMKV filename matched by title suffix and verified runtime.")
-            renamed = True
-        with store.owned(token, {"verifying"}) as (_, disc):
-            next(item for item in disc["files"] if item["index"] == f["index"]).update(f)
-            if renamed:
-                disc["exact"] = False
-    unlisted = sorted(present - set(matched.values()))
-    if not files or missing or unlisted:
-        raise ValueError(f"Check RAW. Missing {missing}. Unlisted or ambiguous {unlisted}.")
+        snapshot = dict(disc)
+    errors, unlisted = outputs.inspect(snapshot, raw_path, config)
+    problem = None
     with store.owned(token, {"verifying"}) as (state, disc):
-        disc["files"] = files
-        if renamed:
-            disc["reason"] = "Alternate MakeMKV filenames passed video and runtime checks. Review episode assignments."
-        if not disc["exact"]:
-            disc["state"] = "review"
+        disc.update(files=snapshot["files"], exact=snapshot["exact"], check_summary=snapshot["check_summary"])
+        if accept_partial and errors and not unlisted:
+            if not any(f.get("duration") and not f.get("skip") for f in disc["files"]):
+                raise ValueError("No verified files are available to accept. RAW files are preserved.")
+            disc["incomplete"] = True
+            for f in errors:
+                f.update(skip=True, exclusion_reason="Missing or failed title; episode gap retained.")
+            errors = []
+        if errors or unlisted or not any(not f.get("skip") for f in disc["files"]):
+            disc.update(state="blocked", reason=snapshot["check_summary"])
+            problem = snapshot["check_summary"]
+        elif not disc["exact"] or accept_partial:
+            disc.update(state="review", reason="Review the suggested episode assignments before saving.")
             plan.assign(state)
-            return False
-    return True
+        automatic = not problem and disc["state"] == "verifying"
+    if problem:
+        raise ValueError(problem)
+    return automatic
 
 
 def _directory(root, *parts):
@@ -228,7 +222,7 @@ def publish(store, token, config, changes=None):
     """Reserve episode numbers first, verify the entire set, then commit before any cleanup."""
     from arm.ripper import direct_mkv
     state, disc = store.reserve_outputs(token, changes, owner=process_identity())
-    delete = bool(config["DELRAWFILES"])
+    delete = bool(config["DELRAWFILES"]) and not disc.get("incomplete")
     try:
         raw = Path(disc["raw"])
         if raw.is_symlink() or raw.resolve().parent != Path(config["RAW_PATH"]).resolve():
@@ -327,6 +321,7 @@ def run(job, config):
         else:
             utils.database_updater(dict(path=str(raw), title=title,
                                         errors="Rip saved in RAW. Approve the disc in Series."), job)
+        job._series_checked = True
         return True
     except ReplacementRequested:
         cancel_for_replacement(job, store, token)

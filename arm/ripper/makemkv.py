@@ -678,6 +678,8 @@ def makemkv_mkv(job, rawpath):
         preflight(job, rawpath, mode)
     # Series may explicitly omit a redundant Play All title. Ordinary jobs keep their existing behavior.
     if hasattr(job, "_series") and "selected_indices" in job._series:
+        if job._series.get("reuse_complete"):
+            return
         selected = {str(i) for i in job._series["selected_indices"]}
         available = {str(t.track_number) for t in job.tracks}
         if not selected or not selected <= available:

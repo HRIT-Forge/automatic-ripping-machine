@@ -289,7 +289,7 @@ class Job(db.Model):
         if self.drive is None:
             logging.warning("No drive was backpopulated with this job!")
             return
-        if not cfg.arm_config['AUTO_EJECT']:
+        if not cfg.arm_config['AUTO_EJECT'] and not getattr(self, '_series_checked', False):
             logging.info("Skipping auto eject")
             self.drive.release_current_job()  # release job without ejecting
             return

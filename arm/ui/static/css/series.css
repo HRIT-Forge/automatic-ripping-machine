@@ -134,3 +134,19 @@ footer a:first-of-type{margin-left:auto}.loading{margin:100px auto;text-align:ce
 .file-inspection dt{font-size:12px;color:var(--dim)}.file-inspection dd{margin:0;font:12px/1.6 var(--mono);overflow-wrap:anywhere;user-select:text}
 .attempt-record{padding:10px;border:1px solid var(--rule);border-radius:9px}
 @media(max-width:630px){.file-inspection{padding:8px 14px 16px}.file-inspection dl>div{grid-template-columns:1fr;gap:2px}}
+
+/* Keep the everyday view short; expose diagnostics only when requested. */
+:root{--dim:#445762;--sub:#536671}
+.grid{display:flex;flex-direction:column-reverse}.grid>section,.grid>details{width:100%}
+.bay-details>summary{padding:14px 20px;font-size:15px}.next-action{display:flex;justify-content:space-between;align-items:flex-start;padding:18px 21px;margin-bottom:16px;gap:14px}
+.next-action h2{font-size:17px;margin-bottom:8px}.next-action p{margin:7px 0}.next-load{color:var(--dim)}
+.episode-summary{padding:0 24px 15px 42px;font-size:15px}.episode-summary li{margin:7px 0}
+.recovery-actions{display:flex;flex-wrap:wrap;gap:10px;padding:0 21px 20px}.review-hint{padding:0 21px 16px;font-size:14px;color:var(--dim)}
+.trackrow{grid-template-columns:minmax(0,1fr) minmax(230px,1fr);align-items:start;gap:20px}
+.trackrow b{font-size:15px}.trackrow small,.trackrow .duration,.file-inspection dd,.file-inspection dt{font-size:13px}
+.episode-editor select{width:100%;margin-top:5px}.episode-editor label{font-size:14px}.file-choices{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:10px 0}
+.file-choices label{display:flex;align-items:center;gap:8px}.excluded-row{background:#f3f5f6}
+.episode-progress{font-size:14px}.episode-progress progress{width:100%;height:12px;margin:7px 0;accent-color:var(--teal)}
+.size-warning{color:#805000}.raw-path,.raw-files{overflow-wrap:anywhere}.raw-files li{margin:10px 0}
+.tablehead,.eyebrow,.kicker,.legend,.stats,.drive small,.tag{font-size:13px}.partial{color:var(--amber);background:#fff1d8}
+@media(max-width:630px){.trackrow{grid-template-columns:1fr;gap:10px}.next-action{padding:14px}.episode-editor select{font-size:14px}}

@@ -188,6 +188,7 @@ def suggest(session, disc, observations):
                 title = ""
                 unresolved = True
         files.append(dict(name=obs["name"], index=obs["index"], sec=obs["sec"], s=s, a=a, b=b,
+                          expected_bytes=obs.get("size", 0), src=obs.get("src", ""),
                           title=title, unresolved=unresolved, matched=bool(match and match["kind"] != "unknown")))
     missing = [t for t in expected if t["a"] and t["index"] not in matched]
     if missing:
@@ -248,6 +249,8 @@ def edit(session, disc, changes):
         if change.get("skip") is True:
             revised.append(dict(row, skip=True, a=0, b=0, title="Excluded title", unresolved=False))
             continue
+        if row.get("check_error"):
+            raise ValueError("A missing or failed file cannot be published. Keep it excluded or re-rip it.")
         s = integer(change["s"], 0, 999)
         a = integer(change["a"], 0)
         b = integer(change["b"], 0) if a else 0

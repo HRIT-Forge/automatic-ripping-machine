@@ -8,7 +8,7 @@ from flask_login import login_required
 import arm.config.config as cfg
 from arm.models.job import Job
 from arm.models.system_drives import SystemDrives
-from arm.series_guide import advisor, catalog, dev_profile, planning, progress, worker
+from arm.series_guide import advisor, catalog, dev_profile, planning, progress, recovery, worker
 from arm.series_guide.store import Store
 from arm.ui import db
 
@@ -29,6 +29,7 @@ def inventory():
 
 def snapshot(store, key=None):
     current, history = store.view(key)
+    _recorded_sizes(current)
     progress.annotate(current, cfg.arm_config["RAW_PATH"])
     drives = inventory()
     _, saved = dev_profile.profile()
@@ -39,6 +40,22 @@ def snapshot(store, key=None):
                 development=os.getenv("ARM_GUIDED_DEV") == "1",
                 minimum=int(cfg.arm_config["MINLENGTH"]),
                 root=cfg.arm_config["COMPLETED_PATH"].rstrip("/") + "/tv/")
+
+
+def _recorded_sizes(current):
+    """Recover scan estimates for legacy sessions without changing saved records."""
+    for disc in (current or {}).get("discs", []):
+        if not disc.get("job") or not any(not f.get("expected_bytes") for f in disc.get("files", [])):
+            continue
+        job = Job.query.filter_by(job_id=disc["job"]).first()
+        if not job:
+            continue
+        tracks = {str(t.track_number): t for t in job.tracks}
+        for f in disc.get("files", []):
+            track = tracks.get(str(f["index"]))
+            if (track is not None and not f.get("expected_bytes") and isinstance(track.filesize, int)
+                    and track.length is not None and abs(float(track.length)-f["sec"]) <= 1):
+                f["expected_bytes"] = track.filesize
 
 
 @route_series.route("/series")
@@ -112,6 +129,27 @@ def _approve(store, key, data):
         logging.exception("Series output verified, but ARM history or library refresh failed")
 
 
+def _recovery_action(op, store, key, data):
+    token = key, data["disc"], data["job"]
+    if op == "open_raw":
+        return jsonify(recovery.raw_listing(store, token, cfg.arm_config))
+    current, _ = store.view(key)
+    disc = next(d for d in current["discs"] if d["id"] == data["disc"])
+    if any(d["path"] == disc["drive"] and d["busy"] for d in inventory()):
+        raise ValueError("Wait for this bay's current job to finish before recovery.")
+    if op in {"recheck", "accept_partial"}:
+        recovery.recheck(store, token, cfg.arm_config, op == "accept_partial")
+    else:
+        mode = data.get("mode", "all")
+        if mode == "missing":
+            recovery.recheck(store, token, cfg.arm_config)
+            current, _ = store.view(key)
+            if current["discs"][int(data["disc"])-1]["state"] == "review":
+                return jsonify(snapshot(store, key))
+        store.retry(*token, inventory, mode)
+    return None
+
+
 @route_series.route("/series/action", methods=["POST"])
 @login_required
 def action():
@@ -133,8 +171,9 @@ def action():
             store.open_next(key, data, inventory)
         elif op == "stop_loading":
             store.stop_loading(key, data["run"])
-        elif op == "retry":
-            store.retry(key, data["disc"], data["job"], inventory)
+        elif op in {"retry", "recheck", "accept_partial", "open_raw"}:
+            result = _recovery_action(op, store, key, data)
+            return result if result is not None else jsonify(snapshot(store, key))
         elif op == "replace_disc":
             store.request_replacement(key, data)
         elif op == "confirm_load":

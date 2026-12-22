@@ -18,14 +18,14 @@ class Progress(unittest.TestCase):
             disc = dict(state="ripping", raw=str(raw), files=[first, second])
             state = dict(discs=[disc])
             annotate(state, tmp)
-            self.assertEqual(first["progress"], dict(stage="Output started", bytes=4))
+            self.assertEqual(first["progress"], dict(stage="Writing", bytes=4, status="writing", expected_bytes=None))
             self.assertEqual(second["progress"]["stage"], "Waiting")
             disc["state"] = "verifying"
             annotate(state, tmp)
-            self.assertEqual(first["progress"]["stage"], "Awaiting verification")
+            self.assertEqual(first["progress"]["stage"], "Present · verification needed")
             first["duration"] = 1200
             annotate(state, tmp)
-            self.assertEqual(first["progress"]["stage"], "Verified · awaiting save")
+            self.assertEqual(first["progress"]["stage"], "Video and runtime passed · awaiting save")
             disc["state"] = "verified"
             annotate(state, tmp)
             self.assertEqual(second["progress"]["stage"], "Saved & verified")
@@ -41,6 +41,31 @@ class Progress(unittest.TestCase):
             state = dict(discs=[dict(state="ripping", raw=str(raw), files=items)])
             annotate(state, tmp)
             self.assertTrue(all(item["progress"]["bytes"] is None for item in items))
+
+    def test_legacy_failure_excludes_compilation_and_preserves_episode_gap(self):
+        with TemporaryDirectory() as tmp:
+            raw = Path(tmp) / "job"
+            raw.mkdir()
+            files = [dict(index=i, name=f"B{i+1}_t{i:02}.mkv", sec=1200, unresolved=True,
+                          expected_bytes=1000) for i in range(6)]
+            files.append(dict(index=6, name="B7_t06.mkv", sec=7200))
+            for i in (0, 1, 2, 4, 5):
+                (raw / files[i]["name"]).write_bytes(b"x"*(800 if i == 4 else 1000))
+            disc = dict(s=2, d=3, first_unknown=True, state="blocked", raw=str(raw), files=files)
+            previous = dict(s=2, d=2, state="verified", files=[dict(a=7, b=12)])
+            state = dict(discs=[previous, disc], guide={"2": {str(i): f"Episode {i}" for i in range(1, 25)}})
+            annotate(state, tmp)
+            self.assertTrue(files[-1]["skip"])
+            self.assertEqual(files[3]["progress"]["status"], "missing")
+            self.assertEqual(files[3]["suggestion"]["a"], 16)
+            self.assertEqual(files[4]["suggestion"]["a"], 17)
+            self.assertIn("VBR", files[4]["progress"]["warning"])
+            self.assertEqual(files[4]["progress"]["status"], "unchecked")
+            self.assertEqual(files[4]["progress"]["expected_bytes"], 1000)
+            disc["state"] = "review"
+            files[3].update(skip=True, check_error="Missing · file was not written")
+            annotate(state, tmp)
+            self.assertEqual(files[4]["suggestion"]["a"], 17)
 
 
 if __name__ == "__main__":

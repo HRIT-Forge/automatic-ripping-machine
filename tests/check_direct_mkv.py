@@ -300,7 +300,7 @@ class DirectMKV(unittest.TestCase):
         from arm.series_guide import worker
         store, token, config = self.series_name_verification()
         with patch.object(worker, "check_video", return_value=1200), \
-                self.assertRaisesRegex(ValueError, r"Missing \['B2_t01.mkv'\]"):
+                self.assertRaisesRegex(ValueError, r"1 of 2 required files were not written.*B2_t01"):
             worker.verify(store, token, self.raw, config)
         files = store.view()[0]["discs"][0]["files"]
         self.assertEqual(files[0]["name"], "title_t00.mkv")
@@ -311,7 +311,7 @@ class DirectMKV(unittest.TestCase):
         from arm.series_guide import worker
         store, token, config = self.series_name_verification()
         with patch.object(worker, "check_video", side_effect=ValueError("Video or duration check failed")), \
-                self.assertRaisesRegex(ValueError, "duration"):
+                self.assertRaisesRegex(ValueError, "runtime"):
             worker.verify(store, token, self.raw, config)
         file = store.view()[0]["discs"][0]["files"][0]
         self.assertEqual(file["name"], "B1_t00.mkv")
@@ -331,7 +331,8 @@ class DirectMKV(unittest.TestCase):
         from arm.series_guide import worker
         store, token, config = self.series_name_verification()
         (self.raw / "title_t01.mkv").symlink_to(self.first)
-        with patch.object(worker, "check_video", return_value=1200), self.assertRaises(OSError):
+        with patch.object(worker, "check_video", return_value=1200), \
+                self.assertRaisesRegex(ValueError, "failed video/runtime"):
             worker.verify(store, token, self.raw, config)
 
     def test_series_selection_never_requests_play_all(self):
@@ -355,6 +356,71 @@ class DirectMKV(unittest.TestCase):
             with self.assertRaises(utils.RipperException):
                 makemkv.makemkv_mkv(self.job, str(self.raw))
             run.assert_not_called()
+
+    def test_legacy_play_all_is_not_required_and_partial_accept_keeps_raw(self):
+        from arm.series_guide import worker, recovery
+        store, token, config = self.series_name_verification()
+        self.first.rename(self.raw / "B1_t00.mkv")
+        lengths = [1477, 1479, 1476, 1477, 1480, 1475]
+        rows = [dict(name=f"B{i+1}_t{i:02}.mkv", index=i, sec=sec, s=2, a=13+i, b=13+i,
+                     title="", unresolved=False) for i, sec in enumerate(lengths+[sum(lengths)])]
+        for i in (1, 2, 4, 5):
+            self.add_track(rows[i]["name"], b"episode")
+        with store.owned(token, {"ripping"}) as (_, disc):
+            disc.update(files=rows, s=2, exact=False)
+        config["DELRAWFILES"] = True
+        with patch.object(worker, "check_video", side_effect=lambda p, sec: float(sec)):
+            with self.assertRaisesRegex(ValueError, "1 of 6 required files were not written.*B4_t03"):
+                worker.verify(store, token, self.raw, config)
+            disc = store.view()[0]["discs"][0]
+            self.assertTrue(disc["files"][-1]["skip"])
+            self.assertNotIn("B7_t06", disc["reason"])
+            with patch.object(worker, "process_identity", return_value=[1, 1]):
+                recovery.recheck(store, token, config, accept_partial=True)
+        disc = store.view()[0]["discs"][0]
+        self.assertEqual(disc["state"], "review")
+        self.assertTrue(disc["incomplete"])
+        self.assertTrue(disc["files"][3]["skip"])
+        Path(config["COMPLETED_PATH"]).mkdir()
+        changes = [dict(index=f["index"], s=f["s"], a=f["a"], b=f["b"], skip=f.get("skip", False))
+                   for f in disc["files"]]
+        with patch.object(worker, "process_identity", return_value=[1, 1]):
+            worker.publish(store, token, config, changes)
+        self.assertEqual(store.view()[0]["discs"][0]["state"], "partial")
+        self.assertEqual(len(list(self.raw.glob("*.mkv"))), 5)
+        self.assertEqual(len(list(self.final.glob("*.mkv"))), 5)
+        self.assertFalse((self.final / "Show-S02E16.mkv").exists())
+        self.assertTrue((self.final / "Show-S02E17.mkv").exists())
+
+    def test_missing_retry_reuses_only_verified_files_after_matching_scan(self):
+        from arm.series_guide import worker, recovery
+        store, token, config = self.series_name_verification()
+        with patch.object(worker, "check_video", return_value=1200):
+            with self.assertRaises(ValueError):
+                worker.verify(store, token, self.raw, config)
+        with patch("arm.series_guide.tray.eject_rejected", return_value="requested"):
+            store.retry(*token, lambda: [dict(path="/dev/sr0", busy=False, bd=False)], mode="missing")
+        disc = store.view()[0]["discs"][0]
+        new = self.raw.parent / "retry"
+        new.mkdir()
+        rows = [dict(name=f"B{i+1}_t{i:02}.mkv", index=i, sec=1200+i) for i in range(2)]
+        with patch.object(worker, "check_video", return_value=1200):
+            needed = recovery.reuse_verified(disc, rows, new, config)
+        self.assertEqual(needed, [1])
+        self.assertTrue((new / "B1_t00.mkv").samefile(self.first))
+        self.assertTrue(self.first.exists())
+        self.assertFalse((new / "B2_t01.mkv").exists())
+        rows[1]["sec"] = 1800
+        with self.assertRaisesRegex(ValueError, "scan differs"):
+            recovery.reuse_verified(disc, rows, new, config)
+
+    def test_missing_retry_refuses_changed_previous_file(self):
+        from arm.series_guide import recovery
+        disc = dict(retry_source=dict(raw=str(self.raw), files=[dict(index=0, name=self.first.name,
+                    sec=1200, duration=1200, stamp=list(direct_mkv._stamp(self.first)))]))
+        self.first.write_bytes(b"changed file")
+        with self.assertRaisesRegex(ValueError, "output changed"):
+            recovery.reuse_verified(disc, [dict(index=0, name="B1_t00.mkv", sec=1200)], self.raw, vars(self.job.config))
 
     def test_skipped_raw_output_is_retained_and_not_published(self):
         from arm.series_guide import planning, worker

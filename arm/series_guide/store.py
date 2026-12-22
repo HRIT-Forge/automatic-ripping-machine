@@ -204,12 +204,16 @@ class Store:
                 state.pop("loading")
             disc.update(state="blocked", reason=str(reason)[:750])
 
-    def retry(self, key, number, job, inventory):
+    def retry(self, key, number, job, inventory, mode="all"):
         with self.owned((key, number, job), {"blocked"}) as (state, disc):
             if not state["active"]:
                 raise ValueError("Resume the session before retrying.")
             if state.get("loading"):
                 raise ValueError("Stop guiding the other bays before requesting this disc again.")
+            if mode not in {"all", "missing"}:
+                raise ValueError("Choose a full or missing-title retry.")
+            if mode == "missing" and not disc.get("files"):
+                raise ValueError("No saved scan is available for a missing-title retry.")
             path = disc["drive"]
             drives = [row for row in inventory() if row["path"] == path]
             if (path not in state["drives"] or len(drives) != 1 or drives[0]["busy"]
@@ -221,11 +225,12 @@ class Store:
             # This explicit retry may eject the failed disc, but never a live job.
             # A failed hardware operation leaves the blocked attempt intact.
             opened = tray.eject_rejected(path)
+            disc["retry_source"] = dict(raw=disc["raw"], files=disc["files"]) if mode == "missing" else None
             disc.setdefault("attempts", []).append(
                 {k: disc.get(k) for k in ("job", "raw", "label", "probe", "reason", "files")})
             disc.update(state="insert", reason="Insert the requested disc in the open bay and close the tray.",
                         label="", evidence="", files=[], job=None, raw="", probe="", owner=None,
-                        source="", needs_confirmation=False, skipped_titles=[])
+                        source="", needs_confirmation=False, skipped_titles=[], incomplete=False)
             state["loading"] = dict(run=secrets.token_hex(12), queue=[disc["id"]], tray=opened)
 
     def begin_load(self, token):
@@ -304,5 +309,5 @@ class Store:
         with self.owned(token, {"publishing"}) as (state, disc):
             disc.pop("saved_names", None)
             disc.pop("owner", None)
-            disc.update(state="verified", reason="")
+            disc.update(state="partial" if disc.get("incomplete") else "verified", reason="")
             plan.assign(state)
