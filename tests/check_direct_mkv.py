@@ -375,11 +375,17 @@ class DirectMKV(unittest.TestCase):
             disc = store.view()[0]["discs"][0]
             self.assertTrue(disc["files"][-1]["skip"])
             self.assertNotIn("B7_t06", disc["reason"])
+            from arm.series_guide import tray
+            with patch.object(tray, "eject_rejected", return_value="requested"):
+                store.retry(*token, lambda: [dict(path="/dev/sr0", busy=False, bd=True)], "missing")
+            token = token[0], token[1], None
             with patch.object(worker, "process_identity", return_value=[1, 1]):
                 recovery.recheck(store, token, config, accept_partial=True)
         disc = store.view()[0]["discs"][0]
         self.assertEqual(disc["state"], "review")
         self.assertTrue(disc["incomplete"])
+        self.assertIsNone(store.view()[0].get("loading"))
+        self.assertEqual(disc["files"][3]["missing_episode"]["a"], 16)
         self.assertTrue(disc["files"][3]["skip"])
         Path(config["COMPLETED_PATH"]).mkdir()
         changes = [dict(index=f["index"], s=f["s"], a=f["a"], b=f["b"], skip=f.get("skip", False))
@@ -391,6 +397,9 @@ class DirectMKV(unittest.TestCase):
         self.assertEqual(len(list(self.final.glob("*.mkv"))), 5)
         self.assertFalse((self.final / "Show-S02E16.mkv").exists())
         self.assertTrue((self.final / "Show-S02E17.mkv").exists())
+        from arm.series_guide.report import rows as report_rows
+        self.assertEqual(report_rows(store.view()[0])[0][5], "S02E16")
+        self.assertFalse(store.view()[0]["active"])
 
     def test_missing_retry_reuses_only_verified_files_after_matching_scan(self):
         from arm.series_guide import worker, recovery

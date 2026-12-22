@@ -349,21 +349,21 @@ function replayBoard(){
 function board(keep=false){
  if(active.replay){replayBoard();return;}
  for(const el of $$('details[data-inspection]'))inspectionState.set(el.dataset.inspection,el.open);
- const discs=active.discs, done=discs.filter(d=>d.state==='verified'), pending=discs.filter(d=>d.state==='review');
+ const discs=active.discs, done=discs.filter(d=>['verified','partial'].includes(d.state)), pending=discs.filter(d=>d.state==='review');
  const total=done.reduce((sum,d)=>sum+d.files.reduce((n,f)=>n+(!f.skip&&f.a?1+f.b-f.a:0),0),0);
  const extras=done.reduce((sum,d)=>sum+d.files.filter(f=>!f.skip&&!f.a).length,0);
  const completed=done.length===discs.length;
  let lastS=-1;
  const previous=keep?$('#detail'):null;
  if(previous)previous.remove();
- main.innerHTML='<div class="hero"><div><div class="eyebrow">'+(completed?'Series complete':active.active?'Series in progress':'Paused session')+'</div>'+
+ main.innerHTML='<div class="hero"><div><div class="eyebrow">'+(completed?(discs.some(d=>d.state==='partial')?'Finished · manual follow-up needed':'Series complete'):active.active?'Series in progress':'Paused session')+'</div>'+
  '<h1>'+h(active.title)+' <span class="year">'+h(active.year)+'</span></h1><p class="sub">'+h(active.edition)+
  ' · '+active.drives.length+' drive'+(active.drives.length===1?'':'s')+(active.url?' · <a href="'+h(active.url)+'" target="_blank" rel="noopener">View source ↗</a>':'')+'</p></div>'+
- '<div class="progress"><div class="row"><strong>'+done.length+' of '+discs.length+' discs verified</strong>'+
- (completed?tag('verified'):btn(active.active?'pause':'resume',active.active?'Pause':'Resume','small'))+'</div>'+
+ '<div class="progress"><div class="row"><strong>'+done.length+' of '+discs.length+' discs processed</strong>'+
+ (completed?tag(discs.some(d=>d.state==='partial')?'partial':'verified'):btn(active.active?'pause':'resume',active.active?'Pause':'Resume','small'))+'</div>'+
  '<div class="track"><i style="width:'+100*done.length/discs.length+'%"></i></div><div class="row muted"><span>'+total+' episodes · '+extras+' extras</span>'+
  (pending.length?btn('review',pending.length+' to review →','quiet small review'):'<span>'+Math.round(done.length*100/discs.length)+'%</span>')+'</div></div></div>'+
- nextAction()+(active.loading?loadingPanel():'')+'<section class="box queue"><div class="row"><h3>Disc queue</h3><div class="stats muted">'+
+ nextAction()+'<p><a class="manual-report" href="/series/report?id='+encodeURIComponent(active.id)+'">Download manual follow-up report (CSV)</a></p>'+(active.loading?loadingPanel():'')+'<section class="box queue"><div class="row"><h3>Disc queue</h3><div class="stats muted">'+
  [['verified','✓ Complete'],['review','? Review'],['blocked','! Needs attention']].map(([s,t])=>'<span class="cell">'+t+'</span>').join('')+'</div></div>'+
  '<div class="strip">'+discs.map(d=>{const season=lastS===d.s?'':'<b>S'+pad(d.s)+' · '+discs.filter(x=>x.s===d.s&&x.state==='verified').length+'/'+discs.filter(x=>x.s===d.s).length+'</b>';lastS=d.s;
  return season+btn('select',({verified:'✓ ',blocked:'! ',review:'? ',partial:'! '}[d.state]||'')+pad(d.d),d.state+(selected===d.id?' selected':''),'data-disc="'+d.id+'" aria-label="'+discName(d)+' '+status[d.state]+'" title="'+discName(d)+' · '+status[d.state]+'"');}).join('')+'</div></section>'+
@@ -422,19 +422,19 @@ function detail(){
  let content='';
  if(blocked)content='<p class="message blocked">'+h(problemSummary(d))+'</p><div class="recovery-actions">'+
   btn('recheck','Recheck saved files','primary')+btn('retryMissing','Re-rip missing / failed · keep partials')+
-  btn('retry','Re-rip disc · keep partials')+btn('acceptPartial','Review available files')+btn('openRaw','Open RAW file list','quiet')+'</div>';
+  btn('retry','Re-rip disc · keep partials')+btn('acceptPartial','Skip missing / failed files · review the rest')+btn('openRaw','Open RAW file list','quiet')+'</div>';
  else if(d.state==='insert'&&d.attempts?.length){
   const previous=d.attempts[d.attempts.length-1];
-  content='<p class="message blocked">Previous attempt: '+h(problemSummary(previous))+'</p><p>Re-rip pending in '+h(badge(d.drive))+'. Load the disc there, or choose another empty bay below. Previous RAW files are kept.</p><div class="recovery-actions">'+btn('retryMissing','Re-rip missing / failed · choose bay','primary')+btn('retry','Re-rip disc · choose bay')+'</div>';
+  content='<p class="message blocked">Previous attempt: '+h(problemSummary(previous))+'</p><p>Re-rip pending in '+h(badge(d.drive))+'. Load the disc there, or choose another empty bay below. Previous RAW files are kept.</p><div class="recovery-actions">'+btn('retryMissing','Re-rip missing / failed · choose bay','primary')+btn('retry','Re-rip disc · choose bay')+btn('acceptPartial','Skip missing / failed files · review the rest')+'</div>';
  }
  else if(done)content='<p class="message '+(d.state==='partial'?'review':'verified')+'">'+included.length+' files saved'+(d.state==='partial'?' · some episodes are still missing.':'.')+'</p><ul class="episode-summary">'+included.map(f=>'<li>'+h(number(f)+(f.title?' · '+f.title:''))+'</li>').join('')+'</ul>';
  else if(d.state==='confirming')content='<p class="message review">Confirm the printed disc label in '+h(badge(d.drive))+'.</p>'+btn('confirmLoad','Confirm disc','primary');
  else if(list.length){
-  if(review)content+='<p class="message review">Confirm episode order. Excluded files stay in RAW; they are not extras.</p>'+
+  if(review)content+=(d.incomplete?'<p class="message blocked">Missing or failed files will be skipped. Keep their episode-number gaps; the manual follow-up report records them.</p>':'')+'<p class="message review">Confirm episode order. Excluded files stay in RAW; they are not extras.</p>'+
    (list.some(f=>f.suggestion)?'<p class="review-hint">Suggestions use the preceding disc and aired episode guide. DVD order may differ.</p>':'');
   content+=list.map((f,i)=>{
    const shown=f.suggestion&&!f.skip?{...f,...f.suggestion,unresolved:false}:f;
-   return '<div class="trackrow '+(f.skip?'excluded-row':'')+'" data-i="'+i+'"><div><b id="title'+i+'">'+h(shown.title||f.name)+'</b><span class="duration"> · '+duration(f.sec)+'</span>'+
+   return '<div class="trackrow '+(f.skip?'excluded-row':'')+'" data-i="'+i+'"><div><b id="title'+i+'">'+h(f.missing_episode?.a?'Missing '+number(f.missing_episode)+' · '+(f.missing_episode.title||f.name):shown.title||f.name)+'</b><span class="duration"> · '+duration(f.sec)+'</span>'+
     '<small>'+h(f.name)+'</small><small id="target'+i+'">'+h(f.target||filename(d,shown))+'</small>'+episodeProgress(d,f)+
     (f.exclusion_reason?'<small>'+h(f.exclusion_reason)+'</small>':'')+
     (review?'<input aria-label="Extra name '+(i+1)+'" class="etitle" placeholder="Extra title" '+(shown.a||shown.unresolved||f.skip?'hidden':'')+' value="'+h(shown.a?'':shown.title)+'">':'')+'</div>'+

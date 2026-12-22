@@ -68,5 +68,24 @@ class Progress(unittest.TestCase):
             self.assertEqual(files[4]["suggestion"]["a"], 17)
 
 
+class FollowUpReport(unittest.TestCase):
+    def test_report_retains_gap_and_excludes_play_all_and_recovered_discs(self):
+        from series_guide.report import rows, render
+        missing = dict(name="B4_t03.mkv", index=3, sec=1477, s=2, a=0, b=0, skip=True,
+                       check_error="Missing file", missing_episode=dict(s=2, a=16, b=16, basis="Assigned episode"))
+        combined = dict(name="B7_t06.mkv", index=6, sec=8864, skip=True, play_all_candidate=True,
+                        check_error="Missing file")
+        state = dict(title="Taxi", guide={}, discs=[dict(id=1, s=2, d=3, state="partial", raw="/raw/disc",
+                     drive="/dev/sr5", files=[missing, combined]),
+                     dict(id=2, s=2, d=4, state="verified", files=[missing])])
+        self.assertEqual(len(rows(state)), 1)
+        self.assertEqual(rows(state)[0][5], "S02E16")
+        self.assertIn("B4_t03.mkv", render(state))
+        self.assertNotIn("B7_t06", render(state))
+        state["discs"][0].update(state="insert", files=[], attempts=[dict(raw="/raw/old", files=[missing])])
+        self.assertEqual(rows(state)[0][8], "/raw/old")
+        self.assertEqual(state["discs"][0]["files"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

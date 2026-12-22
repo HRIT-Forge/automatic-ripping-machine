@@ -130,8 +130,14 @@ def verify(store, token, raw_path, config, accept_partial=False):
         if accept_partial and errors and not unlisted:
             if not any(f.get("duration") and not f.get("skip") for f in disc["files"]):
                 raise ValueError("No verified files are available to accept. RAW files are preserved.")
+            from .progress import suggest_episodes
+            suggest_episodes(state, disc)
             disc["incomplete"] = True
             for f in errors:
+                episode = f.get("suggestion") or f
+                f["missing_episode"] = {k: episode.get(k) for k in ("s", "a", "b", "title")}
+                f["missing_episode"]["basis"] = ("Suggested order; confirm DVD order" if f.get("unresolved")
+                                                 else "Assigned episode")
                 f.update(skip=True, exclusion_reason="Missing or failed title; episode gap retained.")
             errors = []
         if errors or unlisted or not any(not f.get("skip") for f in disc["files"]):

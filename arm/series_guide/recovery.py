@@ -1,5 +1,6 @@
 """Explicit recovery operations. Existing RAW files are never overwritten or deleted."""
 from pathlib import Path
+from copy import deepcopy
 import os
 import stat
 
@@ -7,7 +8,17 @@ from . import worker
 
 
 def recheck(store, token, config, accept_partial=False):
-    with store.owned(token, {"blocked"}) as (_, disc):
+    with store.owned(token, {"blocked", "insert"}) as (state, disc):
+        if disc["state"] == "insert":
+            if not accept_partial or disc.get("job") is not None or not disc.get("attempts"):
+                raise ValueError("No failed attempt is available to review.")
+            loading = state.get("loading")
+            if loading and loading["queue"] != [disc["id"]]:
+                raise ValueError("Stop guiding the other bays before reviewing this attempt.")
+            previous = disc["attempts"][-1]
+            disc.update(raw=previous.get("raw"), files=deepcopy(previous.get("files")),
+                        label=previous.get("label", ""))
+            state.pop("loading", None)
         if not disc.get("raw") or not disc.get("files"):
             raise ValueError("No saved scan to check. Re-rip this disc; previous RAW files are kept.")
         raw = disc["raw"]

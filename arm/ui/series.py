@@ -2,13 +2,13 @@
 import logging
 import os
 
-from flask import Blueprint, jsonify, render_template, request
+from flask import Blueprint, Response, jsonify, render_template, request
 from flask_login import login_required
 
 import arm.config.config as cfg
 from arm.models.job import Job
 from arm.models.system_drives import SystemDrives
-from arm.series_guide import advisor, catalog, dev_profile, planning, progress, recovery, worker
+from arm.series_guide import advisor, catalog, dev_profile, planning, progress, recovery, report, worker
 from arm.series_guide.store import Store
 from arm.ui import db
 
@@ -70,6 +70,17 @@ def status():
     response = jsonify(snapshot(Store(cfg.arm_config["DBFILE"]), request.args.get("id")))
     response.headers["Cache-Control"] = "no-store"
     return response
+
+
+@route_series.route("/series/report")
+@login_required
+def manual_report():
+    key = request.args.get("id")
+    state, _ = Store(cfg.arm_config["DBFILE"]).view(key)
+    if not key or not state or state["id"] != key:
+        return jsonify(error="Series session not found."), 404
+    return Response(report.render(state), mimetype="text/csv", headers={
+        "Content-Disposition": 'attachment; filename="series-manual-follow-up.csv"', "Cache-Control": "no-store"})
 
 
 def ai_available():

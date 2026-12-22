@@ -145,7 +145,7 @@ def assign(state):
         if drive:
             disc.update(drive=drive, state="insert")
             free.remove(drive)
-    if all(d["state"] == "verified" for d in state["discs"]):
+    if all(d["state"] in {"verified", "partial"} for d in state["discs"]):
         state["active"] = False
 
 
