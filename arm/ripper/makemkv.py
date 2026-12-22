@@ -852,6 +852,10 @@ def process_single_tracks(job, rawpath, mode: str):
     # Rip the track if the user has set it to rip, or in auto mode and the time is good
 
     tracks_to_process = [track for track in job.tracks if track.process]
+    # Persist title selection before any slow optical I/O. Otherwise a lazy
+    # relationship read can autoflush these changes and hold SQLite's write
+    # lock for the entire disc, preventing other bays from creating jobs.
+    db.session.commit()
     job._selected_mkv_names = [track.filename for track in tracks_to_process]
     process_index = 1
     for track in tracks_to_process:

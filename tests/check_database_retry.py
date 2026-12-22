@@ -39,7 +39,7 @@ class DatabaseRetry(unittest.TestCase):
         self.session.add(self.job)
         self.session.commit()
         _ = self.job.status
-        self.lock = sqlite3.connect(self.path)
+        self.lock = sqlite3.connect(self.path, timeout=0.01)
         self.addCleanup(self.lock.close)
         self.lock.execute("BEGIN IMMEDIATE")
         self.clock = SimpleNamespace(sleep=Mock(side_effect=lambda _: self.lock.rollback()))
@@ -71,6 +71,39 @@ class DatabaseRetry(unittest.TestCase):
         self.lock.rollback()
         self.assertEqual(self.job.status, "pending")
         self.assertTrue(self.update(dict(status="fail"), self.job, 1))
+
+    def test_title_copy_releases_database_for_another_bay(self):
+        import collections
+        import os
+        import shlex
+        import time
+        self.lock.rollback()
+        # Model a title selection already autoflushed by an ORM relationship read.
+        self.job.title = "selected"
+        self.session.flush()
+        with self.assertRaises(sqlite3.OperationalError):
+            self.lock.execute("BEGIN IMMEDIATE")
+        self.job.tracks = [SimpleNamespace(process=True, filename="episode.mkv", length=1400, track_number="0")]
+        self.job.config = SimpleNamespace(MKV_ARGS="", MINLENGTH=60)
+        self.job.devpath = "/dev/sr1"
+        copied = []
+
+        def copy_title(*_):
+            self.lock.execute("BEGIN IMMEDIATE")
+            self.lock.execute("UPDATE job SET title=? WHERE job_id=16", ("second bay wrote",))
+            self.lock.commit()
+            copied.append(True)
+            return iter(())
+
+        module = ast.parse((Path(__file__).resolve().parents[1]/"arm/ripper/makemkv.py").read_text())
+        function = next(n for n in module.body if isinstance(n, ast.FunctionDef)
+                        and n.name == "process_single_tracks")
+        namespace = dict(db=SimpleNamespace(session=self.session), logging=logging, collections=collections,
+                         os=os, shlex=shlex, time=time.time, run=copy_title, OutputType=SimpleNamespace(MSG=1),
+                         progress_log=lambda _: str(self.path.parent/"progress"))
+        exec(compile(ast.Module(body=[function], type_ignores=[]), "makemkv.py", "exec"), namespace)
+        namespace["process_single_tracks"](self.job, str(self.path.parent), "manual")
+        self.assertEqual(copied, [True])
 
     def test_nonlocking_error_is_rolled_back_and_not_retried(self):
         self.lock.rollback()
