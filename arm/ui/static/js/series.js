@@ -345,12 +345,19 @@ function replayBoard(){
    '<div>'+(d.state==='insert'?(active.loading?.tray&&loadingDisc()===d?'<span class="tag checking">Tray open</span>':'<span class="tag queued">Waiting</span>'):d.state==='confirming'?btn('askExample','Confirm disc','primary small','data-disc="'+d.id+'"'):
     '<span class="tag '+(active.loaded?'verified':'insert')+'"><i class="dot"></i>'+(active.loaded?(d.source==='user'?'Confirmed by you':'Label matched'):'Insert disc')+'</span>')+'</div></div>').join('')+
   '<div class="note">'+(ready===discs.length?'All eight loaded positions are accounted for. Episode names and track order still require a title scan.':'The requested position stays with the bay unless you edit it. The original volume label is preserved.')+'</div></section>'+
-  (active.discs.length>discs.length?'<details class="box upcoming"><summary>Upcoming discs · '+(active.discs.length-discs.length)+'</summary>'+active.discs.filter(d=>!d.drive).map(d=>'<p>'+discName(d)+'</p>').join('')+'</details>':'');
+  (active.discs.length>discs.length?'<details class="box upcoming" data-inspection="'+h(active.id)+'/upcoming"><summary>Upcoming discs · '+(active.discs.length-discs.length)+'</summary>'+active.discs.filter(d=>!d.drive).map(d=>'<p>'+discName(d)+'</p>').join('')+'</details>':'');
+ restoreExpanded();
  nextPrompt();
 }
-function board(keep=false){
- if(active.replay){replayBoard();return;}
+function rememberExpanded(){
  for(const el of $$('details[data-inspection]'))inspectionState.set(el.dataset.inspection,el.open);
+}
+function restoreExpanded(){
+ for(const el of $$('details[data-inspection]'))if(inspectionState.has(el.dataset.inspection))el.open=inspectionState.get(el.dataset.inspection);
+}
+function board(keep=false){
+ rememberExpanded();
+ if(active.replay){replayBoard();return;}
  const discs=active.discs, done=discs.filter(d=>['verified','partial'].includes(d.state)), pending=discs.filter(d=>d.state==='review');
  const total=done.reduce((sum,d)=>sum+d.files.reduce((n,f)=>n+(!f.skip&&f.a?1+f.b-f.a:0),0),0);
  const extras=done.reduce((sum,d)=>sum+d.files.filter(f=>!f.skip&&!f.a).length,0);
@@ -385,7 +392,7 @@ function board(keep=false){
  const strip=$('.strip'), chip=$('.strip .selected');
  if(chip)strip.scrollLeft=Math.max(0,chip.offsetLeft-strip.offsetLeft-strip.clientWidth/2);
  if(previous)$('#detail').replaceWith(previous);else detail();
- for(const el of $$('details[data-inspection]'))if(inspectionState.has(el.dataset.inspection))el.open=inspectionState.get(el.dataset.inspection);
+ restoreExpanded();
  nextPrompt();
 }
 function problemSummary(d){
@@ -409,7 +416,7 @@ function episodeEditor(d,f,i){
  const options=Object.entries(guide).map(([n,title])=>'<option value="'+n+'" '+(value===n?'selected':'')+'>'+h('E'+pad(n)+' · '+title)+'</option>').join('');
  return '<div class="episode-editor"><label>Episode<select class="episode-choice" data-i="'+i+'" '+(f.skip||locked?'disabled':'')+'><option value="">Choose episode</option>'+options+'</select></label>'+
   '<div class="file-choices"><label><input type="checkbox" class="exclude-file" data-i="'+i+'" '+(f.skip?'checked':'')+' '+(locked?'disabled':'')+'> Exclude file</label>'+btn('setExtra','Extra',value==='X'?'small primary':'small','data-i="'+i+'" '+(locked?'disabled':''))+'</div>'+
-  '<details><summary>Advanced assignment</summary><input aria-label="Episode or extra for track '+(i+1)+'" class="mapping" maxlength="9" placeholder="Episode or range" value="'+h(value)+'" '+(locked?'readonly':'')+'><small>Episode range, X for extra, SKIP to exclude.</small></details></div>';
+  '<details data-inspection="'+h(active.id+'/'+d.id+'/assignment/'+f.index)+'"><summary>Advanced assignment</summary><input aria-label="Episode or extra for track '+(i+1)+'" class="mapping" maxlength="9" placeholder="Episode or range" value="'+h(value)+'" '+(locked?'readonly':'')+'><small>Episode range, X for extra, SKIP to exclude.</small></details></div>';
 }
 function retryBayOptions(disc){
  const format=String(disc.format||'').toLowerCase().replace(/[^a-z0-9]/g,'');

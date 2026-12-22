@@ -91,3 +91,19 @@ vm.runInContext('message("Bay is busy",true)',context);
 assert.equal(errorNode.textContent,'Bay is busy');
 assert.equal(errorNode.hidden,false);
 console.log('Passed unscanned-disc retry fallback and visible modal errors.');
+
+let sections=[{dataset:{inspection:'session/bays'},open:true},
+ {dataset:{inspection:'session/2/assignment/0'},open:true},
+ {dataset:{inspection:'session/2'},open:false},
+ {dataset:{inspection:'session/upcoming'},open:true}];
+context.document.querySelectorAll=()=>sections;
+vm.runInContext('const inspectionState=new Map();'+source.slice(source.indexOf('function rememberExpanded('),source.indexOf('function board(')),context);
+vm.runInContext('rememberExpanded()',context);
+sections=sections.map(el=>({dataset:el.dataset,open:false}));
+sections[2].open=true;
+vm.runInContext('restoreExpanded()',context);
+assert.deepEqual(sections.map(el=>el.open),[true,true,false,true]);
+sections=[{dataset:{inspection:'another-session/bays'},open:false}];
+vm.runInContext('restoreExpanded()',context);
+assert.equal(sections[0].open,false);
+console.log('Passed expanded and collapsed section restoration with session isolation.');
