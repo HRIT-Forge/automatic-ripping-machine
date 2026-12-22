@@ -14,6 +14,15 @@ def observations(durations):
 
 
 class Selection(unittest.TestCase):
+    def test_taxi_s4_d3_with_alternate_episode_versions(self):
+        first = [1472, 1472, 1450, 1419, 1438, 1458, 1391, 1412]
+        rows = observations([11512]+first+[sec+31 for sec in first])
+        kept, skipped = split_play_all(rows)
+        self.assertEqual(kept, rows[1:])
+        self.assertEqual([r["index"] for r in skipped], [0])
+        rows[0]["sec"] += 60
+        self.assertEqual(split_play_all(rows), (rows, []))
+
     def test_taxi_runtime_sum(self):
         for lengths in ([1472, 1471, 1476, 1470, 1477, 1477], [1392, 1508, 1503, 1497, 1504]):
             rows = observations(lengths+[sum(lengths)])

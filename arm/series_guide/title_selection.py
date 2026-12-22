@@ -2,7 +2,7 @@
 
 
 def split_play_all(observations, expected=()):
-    """Keep single/double episodes; require at least three shorter titles and a runtime sum match.
+    """Keep single/double episodes; require a run of at least three shorter titles to sum exactly.
 
     This is a heuristic, not an episode identity check. Known catalog episode
     signatures take precedence. Ambiguous scans remain available for review.
@@ -16,8 +16,24 @@ def split_play_all(observations, expected=()):
     shorter = [r for r in rows if r is not largest]
     durations = [r["sec"] for r in shorter]
     if (min(durations) < 600 or max(durations) > min(durations) * 2.2
-            or largest["sec"] < max(durations) * 2.5
-            or abs(largest["sec"] - sum(durations)) > max(3, len(shorter))):
+            or largest["sec"] < max(durations) * 2.5):
+        return rows, []
+    # Some discs expose another version of each episode after the first set.
+    # Match a leading or trailing set, avoiding mixtures across version groups.
+    ordered = sorted(shorter, key=lambda row: row.get("index", 0))
+    sums_match = False
+    for start in range(len(ordered)-2):
+        total = 0
+        for end in range(start, len(ordered)):
+            total += ordered[end]["sec"]
+            count = end-start+1
+            if ((start == 0 or end == len(ordered)-1) and count >= 3
+                    and abs(largest["sec"]-total) <= max(3, count)):
+                sums_match = True
+                break
+        if sums_match:
+            break
+    if not sums_match:
         return rows, []
     for track in expected:
         if (track.get("a") and largest.get("src") and track.get("src") == largest["src"].lower()
