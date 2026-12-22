@@ -69,3 +69,25 @@ context.disc={files:[],reason:"This Session transaction has been rolled back. da
 html=vm.runInContext('problemSummary(disc)',context);
 assert.match(html,/application error, not a disc-read failure/);
 assert.doesNotMatch(html,/Session.rollback|UPDATE job/);
+
+// Exercise the actual retry-dialog branch for both scanned and unscanned discs.
+context.showDialog=(title,body)=>{rendered.innerHTML=body;};
+context.action='retryMissing';
+const retryDialog=source.slice(source.indexOf("  case 'retry': {"),source.indexOf("  case 'confirmRetry':")).replace("  case 'retry': {",'{').replace('break;}','}');
+context.disc={id:1,s:3,d:4,drive:'/dev/sr0',state:'blocked',files:[]};
+vm.runInContext(retryDialog,context);
+assert.match(rendered.innerHTML,/No title scan was saved/);
+assert.match(rendered.innerHTML,/data-mode="all"/);
+assert.match(rendered.innerHTML,/Open selected bay · re-rip disc/);
+context.disc.files=[{name:'title_t00.mkv'}];
+vm.runInContext(retryDialog,context);
+assert.match(rendered.innerHTML,/data-mode="missing"/);
+assert.doesNotMatch(rendered.innerHTML,/No title scan/);
+const errorNode={},alertNode={};
+context.document.querySelector=s=>s==='#dialog-error'?errorNode:alertNode;
+context.clearTimeout=()=>{};context.setTimeout=()=>0;
+vm.runInContext('let timer;modal.open=true;'+source.slice(source.indexOf('function message('),source.indexOf('async function api(')),context);
+vm.runInContext('message("Bay is busy",true)',context);
+assert.equal(errorNode.textContent,'Bay is busy');
+assert.equal(errorNode.hidden,false);
+console.log('Passed unscanned-disc retry fallback and visible modal errors.');

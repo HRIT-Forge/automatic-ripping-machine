@@ -33,6 +33,8 @@ let pack, packKey, dirty = false, last = '', inFlight = 0;
 const current = () => active?.discs.find(d=>d.id===selected);
 const tracked = d => ['insert','confirming','replacing','checking','ripping','verifying','publishing','blocked'].includes(d.state);
 function message(text,error=false){
+ const dialogError=$('#dialog-error');
+ if(error&&modal.open&&dialogError){dialogError.textContent=text;dialogError.hidden=false;}
  const alert = $('#alert');alert.textContent=text;alert.hidden=false;alert.className=error?'error':'';
  clearTimeout(timer);timer=setTimeout(()=>alert.hidden=true,error?9000:3800);
 }
@@ -529,7 +531,7 @@ function changes(validate){
  });
 }
 function showDialog(title,body){
- modal.innerHTML='<div class="row"><h2 id="dialogTitle">'+h(title)+'</h2>'+btn('close','×','small','aria-label="Close"')+'</div>'+body;
+ modal.innerHTML='<div class="row"><h2 id="dialogTitle">'+h(title)+'</h2>'+btn('close','×','small','aria-label="Close"')+'</div><p id="dialog-error" class="message blocked" role="alert" hidden></p>'+body;
  if(!modal.open)modal.showModal();
 }
 async function task(fn){
@@ -650,8 +652,11 @@ document.addEventListener('click',event=>{
   case 'retryMissing':
   case 'retry': {
    const options=retryBayOptions(disc);
+   const noScan=action==='retryMissing'&&!(disc.files?.length||(disc.state==='insert'&&disc.attempts?.at(-1)?.files?.length));
+   const mode=action==='retryMissing'&&!noScan?'missing':'all';
    showDialog('Choose a bay for the re-rip','<p>'+h(discName(disc))+' · Previous RAW files are kept.</p>'+
-    (options?'<label>Re-rip bay<select id="retryBay">'+options+'</select></label><p>Use an empty bay. Any disc waiting for that bay goes back into the queue.</p>'+btn('confirmRetry','Open selected bay','primary','data-mode="'+(action==='retryMissing'?'missing':'all')+'"'):'<p>No compatible bays are available. Wait for a bay to finish.</p>'));break;}
+    (noScan?'<p>No title scan was saved, so missing titles cannot be identified. Re-rip the disc to scan it again. Previous RAW files are kept.</p>':'')+
+    (options?'<label>Re-rip bay<select id="retryBay">'+options+'</select></label><p>Use an empty bay. Any disc waiting for that bay goes back into the queue.</p>'+btn('confirmRetry',noScan?'Open selected bay · re-rip disc':'Open selected bay','primary','data-mode="'+mode+'"'):'<p>No compatible bays are available. Wait for a bay to finish.</p>'));break;}
   case 'confirmRetry': {
    const path=$('#retryBay').value;
    const result=await api('retry',{id,disc:selected,job:disc.job,drive:path,mode:target.dataset.mode});
