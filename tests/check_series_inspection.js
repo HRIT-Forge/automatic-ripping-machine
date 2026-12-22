@@ -127,3 +127,28 @@ vm.runInContext("active.discs[0].state='ripping'",context);
 assert.match(vm.runInContext('numberingContext(disc)',context),/not confirmed/);
 assert.match(vm.runInContext('numberingContext({s:2,d:1})',context),/starts at E01/);
 console.log('Passed simple progress, significant-size warnings and saved-disc numbering context.');
+
+context.document.querySelector=()=>rendered;
+context.pendingDisc={id:2,s:1,d:2,state:'partial',files:[{...file,index:0},{index:1,skip:true,name:'missing.mkv'}]};
+context.renameTargets=null;
+vm.runInContext('detail()',context);
+assert.match(rendered.innerHTML,/Rename MKV files/);
+context.renameTargets=[file.target,null];
+vm.runInContext('detail()',context);
+assert.match(rendered.innerHTML,/Current · Taxi-S01E09.mkv/);
+assert.match(rendered.innerHTML,/First episode/);
+assert.match(rendered.innerHTML,/Save MKV filenames/);
+assert.match(rendered.innerHTML,/Excluded · missing.mkv/);
+assert.doesNotMatch(rendered.innerHTML,/Exclude file|data-action="approve"/);
+console.log('Passed saved MKV rename controls and locked exclusions.');
+
+const mappings=['1-2','X','3'].map(value=>({value}));
+context.document.querySelector=()=>({value:'6'});
+context.document.querySelectorAll=()=>mappings;
+context.changes=()=>{};
+context.dirty=false;
+const renumber=source.slice(source.indexOf("  case 'renumber':"),source.indexOf("  case 'approve':"));
+vm.runInContext("switch('renumber'){"+renumber+"}",context);
+assert.deepEqual(mappings.map(input=>input.value),['6-7','X','8']);
+assert.equal(context.dirty,true);
+console.log('Passed whole-disc renumbering with a range and an extra.');

@@ -455,6 +455,63 @@ class DirectMKV(unittest.TestCase):
         self.assertIsNone(disc["files"][1]["target"])
         self.assertEqual(disc["state"], "verified")
 
+    def test_rename_disc_two_before_approving_disc_one(self):
+        from arm.series_guide import planning, worker
+        from arm.series_guide.rename import rename
+        from arm.series_guide.store import Store
+
+        store = Store(self.root / "arm.db")
+        opts = dict(title="Show", year=2020, drives=["/dev/sr0", "/dev/sr1"], seasons=[dict(s=1, count=2)])
+        store.start(planning.make_session(opts, dict(provider="manual"), opts["drives"]))
+        token = store.claim("/dev/sr1", 2, "Show_S1D2")
+        store.begin_load(token)
+        second = self.add_track("next.mkv", b"second episode")
+        rows = [dict(name=f.name, index=i, s=1, a=i, b=i, title="", stamp=list(direct_mkv._stamp(f)))
+                for i, f in enumerate((self.first, second), 1)]
+        with store.owned(token, {"checking"}) as (_, disc):
+            disc.update(state="review", raw=str(self.raw), files=rows)
+        config = dict(vars(self.job.config), DELRAWFILES=True)
+        Path(config["COMPLETED_PATH"]).mkdir()
+        worker.publish(store, token, config, rows)
+        self.assertFalse(self.raw.exists())
+        one, two, three = [self.final / f"Show-S01E0{i}.mkv" for i in (1, 2, 3)]
+        previous = [one.name, two.name]
+        shifted = [dict(row, a=i, b=i) for i, row in enumerate(rows, 2)]
+        three.write_bytes(b"unrelated")
+        with self.assertRaisesRegex(ValueError, "already exists"):
+            rename(store, token, config, shifted, previous)
+        self.assertEqual(three.read_bytes(), b"unrelated")
+        three.unlink()
+        with patch.object(store, "_save", side_effect=OSError("disk full")), self.assertRaises(OSError):
+            rename(store, token, config, shifted, previous)
+        self.assertEqual(set(self.final.iterdir()), {one, two})
+        self.assertEqual(one.read_bytes(), b"first episode")
+        self.assertEqual(two.read_bytes(), b"second episode")
+        rename(store, token, config, shifted, previous)
+        self.assertEqual(set(self.final.iterdir()), {two, three})
+        self.assertEqual(two.read_bytes(), b"first episode")
+        self.assertEqual(three.read_bytes(), b"second episode")
+        with self.assertRaisesRegex(ValueError, "changed"):
+            rename(store, token, config, rows, previous)
+        with store.update(token[0]) as state:
+            state["active"] = False
+            state["discs"][0].update(state="verified", files=[rows[0]])
+            disc = state["discs"][1]
+            self.assertEqual([f["target"] for f in disc["files"]], [two.name, three.name])
+            disc["state"] = "partial"
+            for row in disc["files"]:
+                del row["output_stamp"]  # Legacy approvals only have RAW stamps.
+        previous = [two.name, three.name]
+        with self.assertRaisesRegex(ValueError, "overlap"):
+            rename(store, token, config, rows, previous)
+        swapped = [dict(shifted[0], a=3, b=3), dict(shifted[1], a=2, b=2)]
+        rename(store, token, config, swapped, previous)
+        self.assertEqual(two.read_bytes(), b"second episode")
+        self.assertEqual(three.read_bytes(), b"first episode")
+        state = store.view()[0]
+        self.assertFalse(state["active"])
+        self.assertEqual(state["discs"][1]["state"], "partial")
+
     def test_partial_series_save_pins_names_and_retries_without_duplicates(self):
         from arm.series_guide import planning, worker
         from arm.series_guide.store import Store

@@ -65,9 +65,9 @@ def observe(item, raw, safe, phase, output_name=None):
 
 
 def annotate(state, raw_root):
-    from .worker import match_output_names
     if not state:
         return
+    from .worker import match_output_names
     root = Path(raw_root).resolve()
     for disc in state["discs"]:
         if disc["state"] not in {"verified", "publishing", "partial"}:

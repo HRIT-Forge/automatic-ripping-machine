@@ -241,7 +241,7 @@ def publish(store, token, config, changes=None):
         sources, pairs = _plan_outputs(raw, final, disc)
         _check_episode_collisions(state, disc, final, set(pairs.values()))
         outputs = _publish_verified(store, token, sources, pairs, delete)
-        store.finish(token)
+        store.finish(token, {str(path.relative_to(final)): stamp for path, stamp in outputs.items()})
     except Exception as error:
         with store.owned(token, {"publishing"}) as (current, row):
             row.update(state="review", reason=f"Publication stopped. Originals preserved. {error}")

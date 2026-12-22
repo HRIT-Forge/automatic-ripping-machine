@@ -171,11 +171,12 @@ window.armSeriesDemo=async(op,p)=>{
    d.evidence='Season and disc match';accept(d);
   }
  }
- if(op==='approve'){
-  for(const other of active.discs.filter(x=>x.state==='verified'))for(const f of other.files)for(const t of p.changes){
+ if(op==='approve'||op==='rename'){
+  for(const other of active.discs.filter(x=>x!==d&&['verified','partial'].includes(x.state)))for(const f of other.files)for(const t of p.changes){
    if(t.a&&f.a&&f.s===t.s&&f.a<=t.b&&t.a<=f.b)throw Error('An episode is already on a verified disc.');
   }
-  d.files=d.files.map((f,i)=>({...f,...p.changes[i]}));d.state='verified';d.reason='';assign(active);
+  d.files=d.files.map((f,i)=>({...f,...p.changes[i],target:null}));
+  if(op==='approve'){d.state='verified';d.reason='';assign(active);}
  }
  return snapshot();
 };

@@ -314,18 +314,26 @@ class Store:
                 locked = disc.get("saved_names", {}).get(f["name"])
                 if locked and name != locked:
                     raise ValueError(f"Previous save may have created {locked}. Retry with the same name.")
-            for other in state["discs"]:
-                if other is not disc and other["state"] in {"verified", "publishing"}:
-                    _, already = plan.naming(state, other, other["files"])
-                    if episodes & already:
-                        raise ValueError("Episode numbers overlap with another disc in this session.")
+            self.check_overlap(state, disc, episodes)
             for f, target in zip(files, names):
                 f["target"] = target
             disc.update(files=files, state="publishing", owner=owner)
             return state, disc
 
-    def finish(self, token):
+    @staticmethod
+    def check_overlap(state, disc, episodes):
+        for other in state["discs"]:
+            if other is not disc and other["state"] in {"verified", "partial", "publishing"}:
+                _, already = plan.naming(state, other, other["files"])
+                if episodes & already:
+                    raise ValueError("Episode numbers overlap with another disc in this session.")
+
+    def finish(self, token, stamps=None):
         with self.owned(token, {"publishing"}) as (state, disc):
+            if stamps:
+                for row in disc["files"]:
+                    if not row.get("skip"):
+                        row["output_stamp"] = stamps[row["target"]]
             disc.pop("saved_names", None)
             disc.pop("owner", None)
             disc.update(state="partial" if disc.get("incomplete") else "verified", reason="")

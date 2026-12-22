@@ -8,7 +8,7 @@ from flask_login import login_required
 import arm.config.config as cfg
 from arm.models.job import Job
 from arm.models.system_drives import SystemDrives
-from arm.series_guide import advisor, catalog, dev_profile, planning, progress, recovery, report, worker
+from arm.series_guide import advisor, catalog, dev_profile, planning, progress, recovery, rename, report, worker
 from arm.series_guide.store import Store
 from arm.ui import db
 
@@ -189,6 +189,14 @@ def action():
             store.request_replacement(key, data)
         elif op == "confirm_load":
             store.confirm_load(key, data)
+        elif op == "rename":
+            rename.rename(store, (key, data["disc"], data["job"]), cfg.arm_config,
+                          data["changes"], data["previous"])
+            try:
+                from arm.ripper import utils
+                utils.scan_emby()
+            except Exception:
+                logging.exception("Series files renamed, but library refresh failed")
         elif op == "approve":
             _approve(store, key, data)
         else:
