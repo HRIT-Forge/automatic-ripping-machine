@@ -435,7 +435,7 @@ function detail(){
   btn('retry','Re-rip disc · keep partials')+btn('acceptPartial','Skip missing / failed files · review the rest')+btn('openRaw','Open RAW file list','quiet')+'</div>';
  else if(d.state==='insert'&&d.attempts?.length){
   const previous=d.attempts[d.attempts.length-1];
-  content='<p class="message blocked">Previous attempt: '+h(problemSummary(previous))+'</p><p>Re-rip pending in '+h(badge(d.drive))+'. Load the disc there, or choose another empty bay below. Previous RAW files are kept.</p><div class="recovery-actions">'+btn('retryMissing','Re-rip missing / failed · choose bay','primary')+btn('retry','Re-rip disc · choose bay')+btn('acceptPartial','Skip missing / failed files · review the rest')+'</div>';
+  content='<p class="message blocked">Previous attempt: '+h(problemSummary(previous))+'</p><p class="review-hint">Re-rip pending in '+h(badge(d.drive))+'. Load the disc there, or choose another empty bay below. Previous RAW files are kept.</p><div class="recovery-actions">'+btn('retryMissing','Re-rip missing / failed · choose bay','primary')+btn('retry','Re-rip disc · choose bay')+btn('acceptPartial','Skip missing / failed files · review the rest')+'</div>';
  }
  else if(done)content='<p class="message '+(d.state==='partial'?'review':'verified')+'">'+included.length+' files saved'+(d.state==='partial'?' · some episodes are still missing.':'.')+'</p><ul class="episode-summary">'+included.map(f=>'<li>'+h(number(f)+(f.title?' · '+f.title:''))+'</li>').join('')+'</ul>';
  else if(d.state==='confirming')content='<p class="message review">Confirm the printed disc label in '+h(badge(d.drive))+'.</p>'+btn('confirmLoad','Confirm disc','primary');
