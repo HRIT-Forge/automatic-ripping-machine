@@ -8,7 +8,7 @@ from flask_login import login_required
 import arm.config.config as cfg
 from arm.models.job import Job
 from arm.models.system_drives import SystemDrives
-from arm.series_guide import advisor, catalog, dev_profile, planning, progress, recovery, rename, report, worker
+from arm.series_guide import advisor, catalog, dev_profile, planning, progress, recovery, rename, report, review, worker
 from arm.series_guide.store import Store
 from arm.ui import db
 
@@ -174,6 +174,11 @@ def action():
     try:
         if op in ("suggest_counts", "search", "load"):
             return _lookup(op, store, data)
+        if op == "inventory":
+            state, _ = store.view(key)
+            if not state or state["id"] != key:
+                raise ValueError("Unknown series session.")
+            return jsonify(review.inventory(state, cfg.arm_config))
         if op == "start":
             key = _start(store, data)
         elif op in ("pause", "resume"):
@@ -187,6 +192,8 @@ def action():
             return result if result is not None else jsonify(snapshot(store, key))
         elif op == "replace_disc":
             store.request_replacement(key, data)
+        elif op == "select_titles":
+            store.select_titles((key, data["disc"], data["job"]), data["indices"])
         elif op == "confirm_load":
             store.confirm_load(key, data)
         elif op == "rename":

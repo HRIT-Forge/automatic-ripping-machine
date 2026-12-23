@@ -93,19 +93,29 @@ def make_session(options, pack, available, bd_drives=None):
     if provider == "disc":
         wanted = options.get("selection", [])
         discs = [dict(x) for x in pack["discs"] if f'{x["s"]}.{x["d"]}' in wanted]
+        for disc in discs:
+            episodes = {(t["s"], e) for t in disc.get("tracks", []) if t.get("a")
+                        for e in range(t["a"], t["b"] + 1)}
+            if episodes:
+                disc["episode_count"] = len(episodes)
     else:
         for row in options.get("seasons", []):
             s = integer(row["s"], 0, 999)
             n = integer(row["count"], 1, 100)
             first = integer(row.get("start", 1))
             start_disc = integer(row.get("disc", 1), 1, 999)
-            per = integer(row.get("per", 4), 1, 100) if row.get("per", 4) else None
+            per = row.get("per")
+            counts = per if isinstance(per, list) else [per] * n
+            if len(counts) != n:
+                raise ValueError("Enter one count for the season or a count for each disc.")
+            counts = [integer(value, 1, 100) if value is not None else None for value in counts]
             if len(discs) + n > 300 or start_disc + n - 1 > 999:
                 raise ValueError("Check the number of selected discs.")
             for i in range(n):
                 d = start_disc + i
                 discs.append(dict(s=s, d=d, name=f"Season {s} Disc {d}", tracks=[],
-                                  first=first + i * (per or 0), first_unknown=per is None and i > 0))
+                                  first=first, first_unknown=None in counts[:i], episode_count=counts[i]))
+                first += counts[i] or 0
         discs.sort(key=lambda row: (row["s"], row["d"]))
     keys = {(d["s"], d["d"]) for d in discs}
     if not discs or len(keys) != len(discs) or len(discs) > 300:
@@ -121,15 +131,19 @@ def make_session(options, pack, available, bd_drives=None):
     capable = [path for path in drives if path in bd_drives]
     if not capable and any(disc_media(d, media) == "bd" for d in discs):
         raise ValueError("Select an available Blu-ray drive for the Blu-ray discs.")
+    selection = options.get("titleReview", "mismatch")
+    if selection not in ("mismatch", "always"):
+        raise ValueError("Choose when to review scanned titles.")
     state = dict(title=title, year=year, folder=series_name(title, year), provider=provider,
                  edition=pack.get("edition") or "Disc order", url=pack.get("url", ""),
                  guide=pack.get("guide", {}), drives=drives, discs=discs, active=True,
+                 title_review=selection, review_all=options.get("reviewAll") is not False,
                  total=total, seasonCount=season_count, media=media, bd_drives=capable)
     assign(state)
     return state
 
 
-BUSY = {"replacing", "confirming", "checking", "ripping", "verifying", "publishing"}
+BUSY = {"replacing", "confirming", "checking", "selecting", "ripping", "verifying", "publishing"}
 
 
 def assign(state):

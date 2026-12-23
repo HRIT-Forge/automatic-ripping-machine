@@ -10,7 +10,7 @@ import subprocess
 import time
 
 from . import planning as plan
-from .title_selection import split_play_all
+from .title_selection import needs_review, split_play_all
 from .store import ReplacementRequested, Store
 
 
@@ -32,6 +32,34 @@ def is_alive(owner):
         return False
     except psutil.AccessDenied:
         return True
+
+
+def _wait_for_titles(store, token, seconds):
+    deadline = time.monotonic() + seconds
+    while store.selection_pending(token):
+        if time.monotonic() >= deadline:
+            raise ValueError("Title selection timed out before copying. Retry the disc in Series.")
+        time.sleep(1)
+    with store.owned(token, {"selecting"}) as (_, disc):
+        selected = set(disc.pop("selected_titles"))
+        excluded = {f["index"] for f in disc["files"]} - selected
+        files = _filter_titles(disc, disc["files"], excluded)
+        disc.update(state="ripping", files=files, exact=False, awaiting_selection=False,
+                    reason="Selected titles require review.")
+        return files
+
+
+def _filter_titles(disc, files, excluded):
+    """Retain scan order but invalidate ordinal guesses after titles were removed."""
+    if not excluded:
+        return files
+    disc["skipped_titles"].extend(dict(f, manual_skip=True, reason="Unchecked before copying")
+                                  for f in files if f["index"] in excluded)
+    kept = [f for f in files if f["index"] not in excluded]
+    for row in kept:
+        if not row.get("matched"):
+            row.update(a=0, b=0, title="", unresolved=True)
+    return kept
 
 
 def preflight(job, raw, mode):
@@ -77,14 +105,20 @@ def preflight(job, raw, mode):
                 plan.naming(session, disc, files)
             except ValueError:
                 confident, note = False, "Conflicting catalog entries. Check episode numbers."
-        disc.update(files=files, evidence=evidence, reason=note, state="ripping", exact=confident)
+        choose = needs_review(session, disc, files)
+        disc.update(files=files, evidence=evidence, reason=note,
+                    state="selecting" if choose else "ripping", exact=confident, awaiting_selection=choose)
+    if choose:
+        files = _wait_for_titles(store, token, ctx.get("selection_timeout", 1800))
+        ctx["selected_indices"] = [f["index"] for f in files]
     if disc.get("retry_source"):
         from .recovery import reuse_verified
+        files = _filter_titles(disc, files, set(disc["retry_source"].get("excluded_indices", [])))
         needed = reuse_verified(disc, files, raw, {"RAW_PATH": job.config.RAW_PATH})
         ctx["selected_indices"] = needed
         ctx["reuse_complete"] = not needed
         with store.owned(token, {"ripping"}) as (_, row):
-            row.update(files=files, exact=False)
+            row.update(files=files, skipped_titles=disc["skipped_titles"], exact=False)
 
 
 def check_video(path, seconds):
@@ -143,7 +177,7 @@ def verify(store, token, raw_path, config, accept_partial=False):
         if errors or unlisted or not any(not f.get("skip") for f in disc["files"]):
             disc.update(state="blocked", reason=snapshot["check_summary"])
             problem = snapshot["check_summary"]
-        elif not disc["exact"] or accept_partial:
+        elif state.get("review_all") or not disc["exact"] or accept_partial:
             disc.update(state="review", reason="Review the suggested episode assignments before saving.")
             plan.assign(state)
         automatic = not problem and disc["state"] == "verifying"
@@ -315,7 +349,8 @@ def run(job, config):
             raise ValueError("Series needs direct MKV, SKIP_TRANSCODE on and MAINFEATURE off.")
         if not shutil.which("ffprobe"):
             raise ValueError("ffprobe is required to verify series files.")
-        job._series = dict(store=store, token=token, titles={})
+        job._series = dict(store=store, token=token, titles={},
+                           selection_timeout=int(config.get("SERIES_CONFIRM_TIMEOUT", 1800)))
         # A unique raw leaf lets simultaneous jobs keep the same series title.
         if utils.database_updater(dict(title=title, year=session["year"],
                                        video_type="series", status=JobState.VIDEO_RIPPING.value), job) is False:

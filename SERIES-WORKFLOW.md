@@ -34,10 +34,18 @@ For a **Check disc** failure, **Re-rip (keep partials)** opens that disc's assig
 
 1. **Find editions** sends the show name to TheDiscDb through GitHub, TVmaze and English Wikipedia. The other set details help rank candidates locally. **Plan manually** skips these lookups.
 2. A physical edition supplies disc and title information where available. Wikipedia provides reference links and explicit set totals when found. TVmaze supplies aired order. An aired episode number alone cannot identify a track. An incomplete title match stays in review.
-3. Enter disc counts by season when a physical edition is unavailable. Leave a count blank to exclude that season for now. A partial plan reserves only the selected discs. When episodes per disc vary, leave that estimate blank and supply the first episode at review time.
+3. Enter disc counts by season when a physical edition is unavailable. Leave a count blank to exclude that season for now. A partial plan reserves only the selected discs. For **Episodes per disc**, enter a single count such as `8`, a list in disc order such as `8,8,6`, or leave it blank if unknown.
 4. Start the session with the selected bays empty. Keep the Series page open to see insertion prompts. The page checks status every 3.5 seconds while visible. A mismatched or incomplete label holds that job before the ripper starts. The default 30-minute timeout blocks that job for a retry. Other drives continue. An edit can use another pending disc in this session. A disc already being processed or saved cannot be claimed.
 
 An exact edition match must still pass the independent title and file checks. Confirming the disc position does not establish episode order.
+
+## Review the scan before copying
+
+The default **When the count differs or is unknown** compares the expected episodes with eligible titles after the existing Play All filter. The expected count comes from the selected edition’s episode assignments or your setup entries. A season total alone cannot identify disc boundaries. Choose **Every disc** if an extra could replace an episode without changing the count.
+
+When **Choose titles** appears, inspect the MakeMKV filenames, durations and estimated sizes. Check individual files or use the optional filename group buttons, then adjust any row. The group shortcuts only change checkboxes. **Rip selected titles** sends those track numbers to MakeMKV. Unchecked titles stay on the disc. Other bays can continue. Selection uses the disc confirmation timeout (30 minutes by default). A missing-only retry keeps the previous selection. Use a full retry to choose again.
+
+After verification, check **Save** for each file you want to publish. Assign bonuses as **Extra**, or leave them unchecked in RAW. **Number selected in order** skips unchecked files and extras. Adjust ranges and gaps before **Review selected files**, then confirm the preview. New sessions default to reviewing even exact edition matches. **Review seasons** compares completed filenames with the guide and shows the disc records and RAW counts. File counts cannot establish episode identity or playback quality.
 
 ## Optional AI estimates
 
@@ -103,6 +111,6 @@ Requesting another disc with **Load this disc**, or confirming a re-rip in anoth
 
 ### Correcting approved MKV filenames
 
-Open the Series session, select a completed disc (including **Saved with gaps**) in **Disc queue**, then choose **Rename MKV files**. If disc 2 was saved first, set **First episode** to the number after disc 1’s last episode and click **Renumber in track order**. This keeps the length of each episode range and skips extras and exclusions. Adjust individual assignments to preserve any missing episodes. Compare current and proposed names, then choose **Save MKV filenames**.
+Open the Series session, select a completed disc (including **Saved with gaps**) in **Disc queue**, then choose **Rename MKV files**. If disc 2 was saved first, set **First episode** to the number after disc 1’s last episode and click **Renumber in track order**. This keeps the length of each episode range and skips extras and exclusions. Adjust individual assignments to preserve any missing episodes. Compare current and proposed names, then choose **Review MKV filenames** and confirm **Rename files**.
 
 This updates the completed MKVs and the session record. RAW files and other discs stay unchanged. The completed filesystem must support hard links. Series refuses conflicting destinations and uses temporary links to restore original names if saving fails. If the process is killed mid-rename, check the show folder for a hidden `.series-rename-*` directory containing links under the original names before retrying.

@@ -154,3 +154,23 @@ footer a:first-of-type{margin-left:auto}.loading{margin:100px auto;text-align:ce
 .size-warning{color:#805000}.raw-path,.raw-files{overflow-wrap:anywhere}.raw-files li{margin:10px 0}
 .tablehead,.eyebrow,.kicker,.legend,.stats,.drive small,.tag{font-size:13px}.partial{color:var(--amber);background:#fff1d8}
 @media(max-width:630px){.trackrow{grid-template-columns:1fr;gap:10px}.next-action{padding:14px}.episode-editor select{font-size:14px}}
+
+/* Manual title selection and episode review */
+.selecting{background:#fff1d8;color:var(--amber)}
+.review-settings,.pick-controls{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px}
+.review-settings{margin:20px 0}.review-settings select{display:block;margin-top:6px;max-width:100%}
+.pick-controls{padding:12px 21px;background:var(--wash);margin-bottom:12px}
+.pick-controls strong{color:var(--teal)}.pick-controls input{width:90px;margin-left:8px}
+.scan-row,.inspect-disc{display:grid;align-items:center;gap:12px;width:100%;text-align:left}
+.scan-row{grid-template-columns:auto minmax(0,1fr) auto 100px;padding:11px 20px;border-bottom:1px solid var(--rule);cursor:pointer}
+.scan-row b,.save-preview li{overflow-wrap:anywhere}.scan-row span{text-align:right;font:14px var(--mono)}
+.scan-row:has(:checked),.trackrow:has(.save-file:checked){background:#effaf6}
+.save-file{width:18px;height:18px;accent-color:var(--teal);cursor:pointer}
+.season-review{padding:15px 0;border-top:1px solid var(--rule)}.season-review p{margin:6px 0}
+.inspect-disc{grid-template-columns:auto 1fr auto;margin-top:6px}.inspect-disc span:last-child{font-weight:400}
+.save-preview{padding:0;list-style:none}.save-preview li{border-top:1px solid var(--rule);padding:10px 0}
+.save-preview small{display:block;color:var(--dim)}dialog:has(.season-review,.save-preview){width:min(620px,94vw)}
+@media(max-width:540px){.scan-row{grid-template-columns:auto minmax(0,1fr) auto;padding:10px 14px;gap:6px}.scan-row span:last-child{grid-column:3}.inspect-disc{font-size:12px;gap:6px;padding:9px}}
+
+.numbering label{font-weight:600}.numbering input{font:600 16px var(--mono)}
+#numberPreview{flex-basis:100%;font-size:14px;color:var(--teal)}

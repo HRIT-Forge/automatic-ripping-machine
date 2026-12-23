@@ -15,7 +15,7 @@ function newDisc(id,s,d,first=1,n=4){
 function assign(x){
  if(!x.active)return;
  for(const path of x.drives){
-  if(x.discs.some(d=>d.drive===path&&['insert','blocked','ripping','confirming','identified'].includes(d.state)))continue;
+  if(x.discs.some(d=>d.drive===path&&['insert','blocked','selecting','ripping','confirming','identified'].includes(d.state)))continue;
   const free=x.discs.find(d=>d.state==='queued');
   if(free)Object.assign(free,{state:'insert',drive:path});
  }
@@ -56,11 +56,15 @@ function accept(d){
   return;
  }
  d.files=rows(active,d);
- d.exact=active.provider==='disc';d.state=d.exact?'verified':'review';
+ d.exact=active.provider==='disc';
+ if(d.exact)d.episode_count=d.n;
+ const choose=active.titleReview==='always'||d.episode_count!==d.files.length;
+ d.state=choose?'selecting':d.exact&&!active.review_all?'verified':'review';
  d.reason=d.exact?'':'Review the suggested episode order, then approve this disc.';
  assign(active);
 }
 window.armSeriesDemo=async(op,p)=>{
+ if(op==='inventory')return {files:active.discs.filter(d=>['verified','partial'].includes(d.state)).flatMap(d=>d.files.filter(f=>!f.skip&&f.a)),raw:Object.fromEntries(active.discs.map(d=>[d.id,d.files.length])),issues:[]};
  if(op==='reset')reset();
  if(op==='state'&&p.id)active=history.find(x=>x.id===p.id)||active;
  if(op==='search'){
@@ -86,10 +90,17 @@ window.armSeriesDemo=async(op,p)=>{
  if(op==='start'){
   const discs=[];
   if(p.key==='map')for(const sel of p.selection){let [s,d]=sel.split('.').map(Number);discs.push(newDisc(discs.length+1,s,d,1+(d-1)*4));}
-  else for(const row of p.seasons)for(let i=0;i<row.count;i++)discs.push(newDisc(discs.length+1,row.s,row.disc+i,row.start+i*(row.per||4),row.per||4));
+  else for(const row of p.seasons){
+   let first=row.start;
+   for(let i=0;i<row.count;i++){
+    const count=Array.isArray(row.per)?row.per[i]:row.per;
+    discs.push({...newDisc(discs.length+1,row.s,row.disc+i,first,count||4),episode_count:count});
+    first+=count||4;
+   }
+  }
   if(!p.drives.length||!discs.length||discs.length>300)throw Error('Select your drives and 1–300 discs.');
   const title=p.title||q;
-  active={id:String(++job),title,year:p.year,provider:p.key==='map'?'disc':'manual',guide:{},drives:p.drives,
+  active={id:String(++job),titleReview:p.titleReview,review_all:p.reviewAll,title,year:p.year,provider:p.key==='map'?'disc':'manual',guide:{},drives:p.drives,
     active:true,folder:title+(p.year?' ('+p.year+')':''),discs,edition:p.key==='map'?'Sample edition · DVD':'Disc order'};
   history.unshift(active);assign(active);
   const ex=window.armSeriesExample;
@@ -155,7 +166,7 @@ window.armSeriesDemo=async(op,p)=>{
   if(!d||d.state!=='blocked'||d.job!==p.job)throw Error('The requested disc changed.');
   if(active.loading)throw Error('Stop guiding the other bays before requesting this disc again.');
   const path=p.drive||d.drive;
-  if(!active.drives.includes(path)||active.discs.some(other=>other!==d&&other.drive===path&&['ripping','checking','confirming','blocked'].includes(other.state)))throw Error('The selected bay is unavailable.');
+  if(!active.drives.includes(path)||active.discs.some(other=>other!==d&&other.drive===path&&['ripping','checking','selecting','confirming','blocked'].includes(other.state)))throw Error('The selected bay is unavailable.');
   for(const other of active.discs)if(other!==d&&other.drive===path&&other.state==='insert')Object.assign(other,{state:'queued',drive:null});
   Object.assign(d,{drive:path,state:'insert',label:'',job:null,evidence:'',reason:'Insert the requested disc in the open bay and close the tray.'});
   active.loading={run:'retry-'+Date.now(),queue:[d.id],tray:'requested'};
@@ -171,11 +182,17 @@ window.armSeriesDemo=async(op,p)=>{
    d.evidence='Season and disc match';accept(d);
   }
  }
+ if(op==='select_titles'){
+  const chosen=d.files.filter(f=>p.indices.includes(f.index));
+  if(!chosen.length)throw Error('Choose at least one title.');
+  d.skipped_titles=d.files.filter(f=>!p.indices.includes(f.index));
+  d.files=chosen;d.state='review';assign(active);
+ }
  if(op==='approve'||op==='rename'){
   for(const other of active.discs.filter(x=>x!==d&&['verified','partial'].includes(x.state)))for(const f of other.files)for(const t of p.changes){
    if(t.a&&f.a&&f.s===t.s&&f.a<=t.b&&t.a<=f.b)throw Error('An episode is already on a verified disc.');
   }
-  d.files=d.files.map((f,i)=>({...f,...p.changes[i],target:null}));
+  d.files=d.files.map((f,i)=>({...f,...p.changes[i],unresolved:false,target:null}));
   if(op==='approve'){d.state='verified';d.reason='';assign(active);}
  }
  return snapshot();

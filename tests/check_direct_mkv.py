@@ -251,7 +251,7 @@ class DirectMKV(unittest.TestCase):
         from arm.series_guide import planning, worker
         from arm.series_guide.store import Store
         store = Store(self.root / "arm.db")
-        opts = dict(title="Show", drives=["/dev/sr0"], seasons=[dict(s=1, count=1)])
+        opts = dict(title="Show", drives=["/dev/sr0"], seasons=[dict(s=1, count=1, per=3)])
         store.start(planning.make_session(opts, dict(provider="manual"), opts["drives"]))
         token = store.claim("/dev/sr0", 1, "Show_S1D1")
         store.begin_load(token)
@@ -264,6 +264,50 @@ class DirectMKV(unittest.TestCase):
         self.assertEqual([f["name"] for f in disc["files"]], ["t0.mkv", "t1.mkv", "t2.mkv"])
         self.assertEqual(disc["skipped_titles"][0]["name"], "t3.mkv")
         self.assertFalse(disc["exact"])
+
+    def test_choose_interleaved_titles_before_copying(self):
+        from arm.series_guide import planning, worker
+        from arm.series_guide.store import Store
+
+        store = Store(self.root / "arm.db")
+        drives = ["/dev/sr0", "/dev/sr1"]
+        opts = dict(title="Show", drives=drives, seasons=[dict(s=1, count=2, per=[8, 6])])
+        store.start(planning.make_session(opts, dict(provider="manual"), drives))
+        token = store.claim(drives[0], 1, "Show_S1D1")
+        store.begin_load(token)
+        titles = {i: dict(index=i, name=f"title_t{i:02d}.mkv", sec=1400+i, src=str(i), size=1000)
+                  for i in range(16)}
+        self.job._series = dict(store=store, token=token, titles=titles)
+        self.job.tracks = Tracks(NS(track_number=str(i), filename=f["name"], length=f["sec"], process=False)
+                                 for i, f in titles.items())
+        self.job.no_of_titles = 16
+        picks = [0, 3, 4, 5, 8, 11, 12, 15]
+
+        def choose(_):
+            run.assert_not_called()
+            self.assertEqual(store.view()[0]["discs"][0]["state"], "selecting")
+            self.assertTrue(store.claim(drives[1], 2, "Show_S1D2"))
+            for bad in ([], [1, 1], [16], [True], ["2"]):
+                with self.assertRaises(ValueError):
+                    store.select_titles(token, bad)
+            store.select_titles(token, picks)
+            with self.assertRaises(ValueError):
+                store.select_titles(token, [1])
+
+        with patch.object(makemkv, "get_track_info", return_value=True), \
+                patch.object(utils, "get_drive_mode", return_value="auto"), \
+                patch.object(worker.time, "sleep", side_effect=choose), \
+                patch.object(makemkv, "progress_log", return_value=str(self.root / "progress")), \
+                patch.object(makemkv, "run", side_effect=lambda *args: iter(())) as run:
+            makemkv.makemkv_mkv(self.job, str(self.raw))
+        commands = [c.args[0] for c in run.call_args_list]
+        self.assertEqual([int(c[c.index("dev:/dev/sr0")+1]) for c in commands], picks)
+        disc = store.view()[0]["discs"][0]
+        self.assertEqual([f["index"] for f in disc["files"]], picks)
+        self.assertEqual(len(disc["skipped_titles"]), 8)
+        self.assertTrue(all(f["unresolved"] for f in disc["files"]))
+        with self.assertRaises(ValueError):
+            store.select_titles(token, [2])
 
     def series_name_verification(self):
         from arm.series_guide import planning

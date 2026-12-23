@@ -41,3 +41,11 @@ def split_play_all(observations, expected=()):
                 and abs(track.get("sec", 0) - largest["sec"]) <= 1):
             return rows, []
     return shorter, [dict(largest, reason="Likely Play All: runtime matches the sum of the separate titles.")]
+
+
+def needs_review(session, disc, files):
+    """A count mismatch is a reason to ask, never a reason to discard a title."""
+    if disc.get("retry_source"):
+        return False  # Missing-only retries must match the previously selected scan.
+    count = disc.get("episode_count")
+    return session.get("title_review") == "always" or not count or len(files) != count

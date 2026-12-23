@@ -222,6 +222,10 @@ class Store:
             raise ValueError("No pending retry is available for this disc.")
         previous = disc["attempts"][-1] if pending else {
             k: disc.get(k) for k in ("job", "raw", "label", "probe", "reason", "files", "drive")}
+        if not pending:
+            previous["awaiting_selection"] = disc.get("awaiting_selection", False)
+            previous["excluded_indices"] = [f["index"] for f in disc.get("skipped_titles", [])
+                                            if f.get("manual_skip")]
         if mode == "missing" and not previous.get("files"):
             raise ValueError("No saved scan is available for a missing-title retry.")
         return previous
@@ -243,14 +247,34 @@ class Store:
             for other in state["discs"]:
                 if other is not disc and other["drive"] == path and other["state"] == "insert":
                     other.update(state="queued", drive=None)
-            disc["retry_source"] = dict(raw=previous["raw"], files=previous["files"]) if mode == "missing" else None
+            disc["retry_source"] = (dict(raw=previous["raw"], files=previous["files"],
+                                         excluded_indices=previous.get("excluded_indices", []))
+                                    if mode == "missing" and not previous.get("awaiting_selection") else None)
             if disc["state"] == "blocked":
                 disc.setdefault("attempts", []).append(previous)
             disc.update(drive=path, state="insert",
                         reason="Insert the requested disc in the open bay and close the tray.",
                         label="", evidence="", files=[], job=None, raw="", probe="", owner=None,
-                        source="", needs_confirmation=False, skipped_titles=[], incomplete=False)
+                        source="", needs_confirmation=False, skipped_titles=[], incomplete=False, selected_titles=None)
             state["loading"] = dict(run=secrets.token_hex(12), queue=[disc["id"]], tray=opened)
+
+    def select_titles(self, token, indices):
+        with self.owned(token, {"selecting"}) as (_, disc):
+            available = {f["index"] for f in disc["files"]}
+            if (not isinstance(indices, list) or not indices or disc.get("selected_titles") is not None
+                    or any(type(i) is not int or i not in available for i in indices)
+                    or len(set(indices)) != len(indices)):
+                raise ValueError("Choose at least one scanned title. Refresh if the selection changed.")
+            disc["selected_titles"] = indices
+
+    def selection_pending(self, token):
+        key, number, job = token
+        with self._db() as db:
+            row = db.execute("SELECT data FROM batch WHERE id=?", (key,)).fetchone()
+            disc = pick(json.loads(row[0]), number) if row else {}
+            if disc.get("job") != job or disc.get("state") != "selecting":
+                raise ValueError("Title selection is no longer active.")
+            return not disc.get("selected_titles")
 
     def begin_load(self, token):
         with self.owned(token, {"checking"}) as (state, disc):

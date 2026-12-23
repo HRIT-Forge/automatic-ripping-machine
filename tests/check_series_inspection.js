@@ -37,8 +37,9 @@ assert.match(summary,/1 of 2 required files/);assert.doesNotMatch(summary,/B7_t0
 context.file={index:0,name:'B1_t00.mkv',skip:true,sec:1200};
 context.disc={s:2};
 const editor=vm.runInContext('episodeEditor(disc,file,0)',context);
-assert.match(editor,/type="checkbox" class="exclude-file"[^>]*checked/);
-assert.match(editor,/> Exclude file/);assert.match(editor,/>Extra<\/button>/);
+assert.match(editor,/type="checkbox" class="save-file"/);
+assert.doesNotMatch(editor,/class="save-file"[^>]*checked/);
+assert.match(editor,/> Save/);assert.match(editor,/>Extra<\/button>/);
 assert.match(editor,/Advanced assignment/);
 console.log('Passed concise failures and separate exclude/extra controls.');
 
@@ -120,9 +121,13 @@ context.file.progress.bytes=900;
 assert.doesNotMatch(vm.runInContext('episodeProgress(disc,file)',context),/smaller|<progress/);
 vm.runInContext("active.discs=[{s:2,d:2,state:'verified',files:[{s:2,a:6,b:10},{s:2,a:11,b:11,skip:true}]}]",context);
 html=vm.runInContext('numberingContext(disc)',context);
-assert.match(html,/last saved episode: <b>E10/);assert.doesNotMatch(html,/E11/);
+assert.match(html,/last numbered episode on Disc 2 was <b>E10/);
+assert.match(html,/next in sequence would be <b>E11/);
+assert.doesNotMatch(html,/E12/);
+assert.equal(vm.runInContext('startingEpisode({...disc,first_unknown:true})',context),11);
 vm.runInContext("active.discs[0].state='partial'",context);
 assert.match(vm.runInContext('numberingContext(disc)',context),/numbering gaps/);
+assert.equal(vm.runInContext('startingEpisode({...disc,first_unknown:true})',context),'');
 vm.runInContext("active.discs[0].state='ripping'",context);
 assert.match(vm.runInContext('numberingContext(disc)',context),/not confirmed/);
 assert.match(vm.runInContext('numberingContext({s:2,d:1})',context),/starts at E01/);
@@ -136,12 +141,17 @@ assert.match(rendered.innerHTML,/Rename MKV files/);
 context.renameTargets=[file.target,null];
 vm.runInContext('detail()',context);
 assert.match(rendered.innerHTML,/Current · Taxi-S01E09.mkv/);
-assert.match(rendered.innerHTML,/First episode/);
-assert.match(rendered.innerHTML,/Save MKV filenames/);
+assert.match(rendered.innerHTML,/First episode on Disc 2/);
+assert.match(rendered.innerHTML,/Review MKV filenames/);
 assert.match(rendered.innerHTML,/Excluded · missing.mkv/);
-assert.doesNotMatch(rendered.innerHTML,/Exclude file|data-action="approve"/);
+assert.doesNotMatch(rendered.innerHTML,/class="save-file"|data-action="approve"/);
 console.log('Passed saved MKV rename controls and locked exclusions.');
 
+const seriesInputs=Array.from({length:8},()=>({value:''}));
+context.seriesInputs=seriesInputs;
+const planned=vm.runInContext("numberPlan(17,seriesInputs)",context);
+assert.equal(planned[0].start,17);
+assert.equal(planned.at(-1).end,24);
 const mappings=['1-2','X','3'].map(value=>({value}));
 context.document.querySelector=()=>({value:'6'});
 context.document.querySelectorAll=()=>mappings;
@@ -152,3 +162,22 @@ vm.runInContext("switch('renumber'){"+renumber+"}",context);
 assert.deepEqual(mappings.map(input=>input.value),['6-7','X','8']);
 assert.equal(context.dirty,true);
 console.log('Passed whole-disc renumbering with a range and an extra.');
+
+context.scanned={s:4,d:3,id:9,drive:'/dev/sr0',episode_count:8,files:Array.from({length:16},(_,i)=>({
+ index:i,name:String.fromCharCode(67+i%8)+(i<8?1:2)+'_t'+padIndex(i)+'.mkv',sec:1450,expected_bytes:800000000
+}))};
+function padIndex(n){return String(n).padStart(2,'0');}
+html=vm.runInContext('scanList(scanned)',context);
+assert.equal((html.match(/class="save-file"/g)||[]).length,16);
+assert.match(html,/16 titles found · 8 episodes expected/);
+assert.match(html,/Only group 1 \(8\)/);
+assert.match(html,/Only group 2 \(8\)/);
+assert.match(html,/~800 MB/);
+assert.doesNotMatch(html,/ checked/);
+context.scanned.files[0].name='title_t00.mkv';
+assert.doesNotMatch(vm.runInContext('scanList(scanned)',context),/Only group/);
+vm.runInContext("active={title:'Taxi',guide:{4:{1:'A',2:'B',3:'C'}},discs:[scanned]};scanned.state='review'",context);
+html=vm.runInContext('inventoryPanel({files:[{s:4,a:1,b:2}],raw:{9:16},issues:[]})',context);
+assert.match(html,/2 of 3 guide episodes present · Missing E03/);
+assert.match(html,/16 in RAW/);
+console.log('Passed scan checkboxes, optional filename groups and season coverage.');

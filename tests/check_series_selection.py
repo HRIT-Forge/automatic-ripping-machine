@@ -2,10 +2,11 @@
 from pathlib import Path
 import sys
 import unittest
+from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "arm"))
-from series_guide.title_selection import split_play_all  # noqa: E402
-from series_guide import planning  # noqa: E402
+from series_guide.title_selection import needs_review, split_play_all  # noqa: E402
+from series_guide import planning, review  # noqa: E402
 
 
 def observations(durations):
@@ -14,6 +15,42 @@ def observations(durations):
 
 
 class Selection(unittest.TestCase):
+    def test_expected_counts_are_per_disc_and_independent_of_filenames(self):
+        opts = dict(title="Taxi", drives=["A"], seasons=[dict(s=1, count=3, per=[8, 8, 6]),
+                                                       dict(s=2, count=4, per=6), dict(s=3, count=4)])
+        session = planning.make_session(opts, dict(provider="manual"), ["A"])
+        discs = session["discs"]
+        self.assertEqual([d["first"] for d in discs[:7]], [1, 9, 17, 1, 7, 13, 19])
+        self.assertEqual([d["episode_count"] for d in discs[:4]], [8, 8, 6, 6])
+        self.assertFalse(needs_review(session, discs[0], [{}]*8))
+        self.assertTrue(needs_review(session, discs[0], [{}]*9))
+        self.assertTrue(needs_review(session, discs[0], [{}]*7))
+        self.assertTrue(needs_review(session, discs[7], [{}]*5))
+        self.assertTrue(needs_review(dict(title_review="always"), discs[0], [{}]*8))
+        self.assertFalse(needs_review(session, dict(retry_source={"raw": "saved"}), [{}]*8))
+        opts["seasons"][0]["per"] = [8, 6]
+        with self.assertRaises(ValueError):
+            planning.make_session(opts, dict(provider="manual"), ["A"])
+
+    def test_inventory_uses_disk_and_only_approved_targets(self):
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "tv" / "Show"
+            folder.mkdir(parents=True)
+            (folder / "Show-S01E01-E02.mkv").write_bytes(b"saved")
+            (folder / "Show-S01E04.mkv").write_bytes(b"outside")
+            raw = Path(tmp) / "job"
+            raw.mkdir()
+            (raw / "raw.mkv").write_bytes(b"waiting")
+            state = dict(folder="Show", discs=[
+                dict(id=1, state="verified", files=[dict(name="one", target="Show-S01E01-E02.mkv"),
+                                                     dict(name="missing", target="Show-S01E03.mkv")]),
+                dict(id=2, state="review", raw=str(raw), files=[dict(name="raw.mkv", target="proposal")])])
+            result = review.inventory(state, dict(COMPLETED_PATH=tmp, RAW_PATH=tmp))
+            self.assertEqual(result["raw"], {2: 1})
+            self.assertEqual(sorted((f["a"], f["b"]) for f in result["files"]), [(1, 2), (4, 4)])
+            self.assertEqual(result["issues"], ["Outside this session · Show-S01E04.mkv",
+                                                "Missing saved file · Show-S01E03.mkv"])
+
     def test_taxi_s4_d3_with_alternate_episode_versions(self):
         first = [1472, 1472, 1450, 1419, 1438, 1458, 1391, 1412]
         rows = observations([11512]+first+[sec+31 for sec in first])
