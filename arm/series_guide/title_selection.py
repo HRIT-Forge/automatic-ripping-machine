@@ -45,7 +45,8 @@ def split_play_all(observations, expected=()):
 
 def needs_review(session, disc, files):
     """A count mismatch is a reason to ask, never a reason to discard a title."""
-    if disc.get("retry_source"):
-        return False  # Missing-only retries must match the previously selected scan.
+    prior = disc.get("retry_source") or {}
+    if prior.get("selection_confirmed") or prior.get("excluded_indices"):
+        return False  # Only an explicit choice can stand in for review on a retry.
     count = disc.get("episode_count")
     return session.get("title_review") == "always" or not count or len(files) != count

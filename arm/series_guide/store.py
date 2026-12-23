@@ -223,6 +223,7 @@ class Store:
         previous = disc["attempts"][-1] if pending else {
             k: disc.get(k) for k in ("job", "raw", "label", "probe", "reason", "files", "drive")}
         if not pending:
+            previous["selection_confirmed"] = disc.get("selection_confirmed", False)
             previous["awaiting_selection"] = disc.get("awaiting_selection", False)
             previous["excluded_indices"] = [f["index"] for f in disc.get("skipped_titles", [])
                                             if f.get("manual_skip")]
@@ -248,11 +249,12 @@ class Store:
                 if other is not disc and other["drive"] == path and other["state"] == "insert":
                     other.update(state="queued", drive=None)
             disc["retry_source"] = (dict(raw=previous["raw"], files=previous["files"],
+                                         selection_confirmed=previous.get("selection_confirmed", False),
                                          excluded_indices=previous.get("excluded_indices", []))
                                     if mode == "missing" and not previous.get("awaiting_selection") else None)
             if disc["state"] == "blocked":
                 disc.setdefault("attempts", []).append(previous)
-            disc.update(drive=path, state="insert",
+            disc.update(drive=path, state="insert", selection_confirmed=False, awaiting_selection=False,
                         reason="Insert the requested disc in the open bay and close the tray.",
                         label="", evidence="", files=[], job=None, raw="", probe="", owner=None,
                         source="", needs_confirmation=False, skipped_titles=[], incomplete=False, selected_titles=None)

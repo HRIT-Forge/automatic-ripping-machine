@@ -44,7 +44,7 @@ def _wait_for_titles(store, token, seconds):
         selected = set(disc.pop("selected_titles"))
         excluded = {f["index"] for f in disc["files"]} - selected
         files = _filter_titles(disc, disc["files"], excluded)
-        disc.update(state="ripping", files=files, exact=False, awaiting_selection=False,
+        disc.update(state="ripping", files=files, exact=False, awaiting_selection=False, selection_confirmed=True,
                     reason="Selected titles require review.")
         return files
 
@@ -105,20 +105,25 @@ def preflight(job, raw, mode):
                 plan.naming(session, disc, files)
             except ValueError:
                 confident, note = False, "Conflicting catalog entries. Check episode numbers."
+        prior = disc.get("retry_source")
+        if prior:
+            files = _filter_titles(disc, files, set(prior.get("excluded_indices", [])))
+            disc["selection_confirmed"] = bool(prior.get("selection_confirmed") or prior.get("excluded_indices"))
+            confident = False
+        scan = files
         choose = needs_review(session, disc, files)
         disc.update(files=files, evidence=evidence, reason=note,
                     state="selecting" if choose else "ripping", exact=confident, awaiting_selection=choose)
     if choose:
         files = _wait_for_titles(store, token, ctx.get("selection_timeout", 1800))
         ctx["selected_indices"] = [f["index"] for f in files]
-    if disc.get("retry_source"):
+    if prior:
         from .recovery import reuse_verified
-        files = _filter_titles(disc, files, set(disc["retry_source"].get("excluded_indices", [])))
-        needed = reuse_verified(disc, files, raw, {"RAW_PATH": job.config.RAW_PATH})
+        needed = reuse_verified(disc, files, raw, {"RAW_PATH": job.config.RAW_PATH}, scan=scan)
         ctx["selected_indices"] = needed
         ctx["reuse_complete"] = not needed
         with store.owned(token, {"ripping"}) as (_, row):
-            row.update(files=files, skipped_titles=disc["skipped_titles"], exact=False)
+            row.update(files=files, exact=False)
 
 
 def check_video(path, seconds):

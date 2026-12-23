@@ -49,21 +49,23 @@ def raw_listing(store, token, config):
     return dict(path=str(raw), files=rows)
 
 
-def reuse_verified(disc, files, raw, config):
+def reuse_verified(disc, files, raw, config, *, scan=None):
     """A fresh scan must agree before a missing-only retry can reuse an output."""
     from arm.ripper import direct_mkv
     prior = disc.get("retry_source")
     if not prior:
         return None
     old = {f["index"]: f for f in prior["files"] if not f.get("skip")}
-    current = {f["index"]: f for f in files}
+    # Validate the entire retry scan, including rows unchecked during this review.
+    current = {f["index"]: f for f in (files if scan is None else scan)}
     if set(old) != set(current) or any(abs(old[i]["sec"]-current[i]["sec"]) > 1 for i in old):
         raise ValueError("The new scan differs from the previous attempt. Use a full re-rip; partials are preserved.")
     source = Path(prior["raw"])
     if source.is_symlink() or source.resolve().parent != Path(config["RAW_PATH"]).resolve():
         raise ValueError("Previous RAW folder changed. Use a full re-rip.")
     needed = []
-    for i, f in current.items():
+    for f in files:
+        i = f["index"]
         prev = old[i]
         if not prev.get("duration") or not prev.get("stamp"):
             needed.append(i)

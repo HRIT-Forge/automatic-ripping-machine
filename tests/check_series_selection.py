@@ -27,7 +27,12 @@ class Selection(unittest.TestCase):
         self.assertTrue(needs_review(session, discs[0], [{}]*7))
         self.assertTrue(needs_review(session, discs[7], [{}]*5))
         self.assertTrue(needs_review(dict(title_review="always"), discs[0], [{}]*8))
-        self.assertFalse(needs_review(session, dict(retry_source={"raw": "saved"}), [{}]*8))
+        retry = dict(retry_source={"raw": "saved"})
+        self.assertTrue(needs_review(session, retry, [{}]*16))
+        retry["episode_count"] = 8
+        self.assertTrue(needs_review(session, retry, [{}]*16))
+        retry["retry_source"]["selection_confirmed"] = True
+        self.assertFalse(needs_review(session, retry, [{}]*16))
         opts["seasons"][0]["per"] = [8, 6]
         with self.assertRaises(ValueError):
             planning.make_session(opts, dict(provider="manual"), ["A"])

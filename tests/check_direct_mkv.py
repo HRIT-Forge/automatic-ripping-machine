@@ -265,6 +265,50 @@ class DirectMKV(unittest.TestCase):
         self.assertEqual(disc["skipped_titles"][0]["name"], "t3.mkv")
         self.assertFalse(disc["exact"])
 
+    def test_missing_retry_reviews_unselected_scan_before_reuse(self):
+        from arm.series_guide import planning, worker
+        from arm.series_guide.store import Store
+        store = Store(self.root / "arm.db")
+        opts = dict(title="Show", drives=["/dev/sr0"], seasons=[dict(s=1, count=1, per=8)])
+        store.start(planning.make_session(opts, dict(provider="manual"), opts["drives"]))
+        token = store.claim("/dev/sr0", 1, "Show_S1D1")
+        store.begin_load(token)
+        titles = {i: dict(index=i, name=f"title_t{i:02d}.mkv", sec=1400+i, src=str(i), size=1000)
+                  for i in range(16)}
+        with store.owned(token, {"checking"}) as (_, disc):
+            disc.update(state="blocked", raw=str(self.raw), files=list(titles.values()))
+            disc["files"][0].update(duration=1400, stamp=list(direct_mkv._stamp(self.first)))
+        new = self.raw.parent / "retry"
+        new.mkdir()
+
+        def retry(job):
+            with patch("arm.series_guide.tray.eject_rejected", return_value="requested"):
+                store.retry(*token, lambda: [dict(path="/dev/sr0", busy=False, bd=False)], mode="missing")
+            claimed = store.claim("/dev/sr0", job, "Show_S1D1")
+            store.begin_load(claimed)
+            self.job._series = dict(store=store, token=claimed, titles=titles, selection_timeout=2)
+            return claimed
+
+        token = retry(2)
+
+        def choose(_):
+            self.assertEqual(list(new.iterdir()), [])
+            self.assertEqual(store.view()[0]["discs"][0]["state"], "selecting")
+            store.select_titles(token, list(range(8)))
+
+        with patch.object(worker.time, "sleep", side_effect=choose), patch.object(worker, "check_video"):
+            worker.preflight(self.job, new, "auto")
+        self.assertEqual(self.job._series["selected_indices"], list(range(1, 8)))
+        self.assertTrue((new / self.first.name).samefile(self.first))
+        disc = store.view()[0]["discs"][0]
+        self.assertEqual(len(disc["skipped_titles"]), 8)
+        self.assertTrue(disc["selection_confirmed"])
+        store.blocked(token, "interrupted")
+        token = retry(3)
+        with patch.object(worker.time, "sleep", side_effect=AssertionError("already confirmed")):
+            worker.preflight(self.job, self.raw.parent / "another", "auto")
+        self.assertEqual(self.job._series["selected_indices"], list(range(8)))
+
     def test_choose_interleaved_titles_before_copying(self):
         from arm.series_guide import planning, worker
         from arm.series_guide.store import Store
