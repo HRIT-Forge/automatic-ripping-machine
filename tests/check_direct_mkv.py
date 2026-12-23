@@ -491,6 +491,41 @@ class DirectMKV(unittest.TestCase):
         self.assertEqual(report_rows(store.view()[0])[0][5], "S02E16")
         self.assertFalse(store.view()[0]["active"])
 
+        # A completed session can be reopened for a gap without publishing the saved tracks again.
+        inventory = lambda: [dict(path="/dev/sr0", busy=False, bd=True)]
+        original = {p: p.stat().st_ino for p in self.final.glob("*.mkv")}
+        with patch.object(tray, "open_empty", return_value="requested"):
+            store.retry(*token, inventory, "gaps")
+            store.cancel_repair((token[0], token[1], None))
+            self.assertEqual(store.view()[0]["discs"][0]["state"], "partial")
+            self.assertFalse(store.view()[0]["active"])
+            store.retry(*token, inventory, "gaps")
+        token = store.claim("/dev/sr0", 88, "Show_S2D1")
+        store.begin_load(token)
+        new = self.raw.parent / "repair"
+        new.mkdir()
+        titles = {r["index"]: dict(index=r["index"], name=r["name"], sec=r["sec"], src="", size=1000)
+                  for r in rows}
+        self.job._series = dict(store=store, token=token, titles=titles, selection_timeout=0)
+        worker.preflight(self.job, new, "auto")
+        self.assertEqual(self.job._series["selected_indices"], [3])
+        self.assertFalse(list(new.iterdir()))
+        (new / rows[3]["name"]).write_bytes(b"recovered")
+        with patch.object(worker, "check_video", return_value=1477):
+            self.assertFalse(worker.verify(store, token, new, config))
+        self.assertTrue(store.view()[0]["discs"][0]["files"][0]["unresolved"])
+        with patch.object(worker, "process_identity", return_value=[1, 1]):
+            with self.assertRaisesRegex(ValueError, "already saved"):
+                worker.publish(store, token, config, [dict(index=3, s=2, a=15, b=15)])
+            worker.publish(store, token, config, [dict(index=3, s=2, a=16, b=16)])
+        finished = store.view()[0]
+        self.assertFalse(finished["active"])
+        self.assertEqual(finished["discs"][0]["state"], "verified")
+        self.assertEqual(len(finished["discs"][0]["files"]), 7)
+        self.assertEqual(report_rows(finished), [])
+        self.assertEqual((self.final / "Show-S02E16.mkv").read_bytes(), b"recovered")
+        self.assertTrue(all(p.stat().st_ino == n for p, n in original.items()))
+
     def test_missing_retry_reuses_only_verified_files_after_matching_scan(self):
         from arm.series_guide import worker, recovery
         store, token, config = self.series_name_verification()

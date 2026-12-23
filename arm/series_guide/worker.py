@@ -111,7 +111,13 @@ def preflight(job, raw, mode):
             disc["selection_confirmed"] = bool(prior.get("selection_confirmed") or prior.get("excluded_indices"))
             confident = False
         scan = files
-        choose = needs_review(session, disc, files)
+        if disc.get("repair"):
+            from .recovery import gap_titles
+            files = gap_titles(disc, files)
+            choose, confident = False, False
+            note = "Recovering missing titles only. Confirm episode numbers before saving."
+        else:
+            choose = needs_review(session, disc, files)
         disc.update(files=files, evidence=evidence, reason=note,
                     state="selecting" if choose else "ripping", exact=confident, awaiting_selection=choose)
     if choose:
@@ -277,6 +283,15 @@ def publish(store, token, config, changes=None):
         final = _directory(root, "tv", state["folder"])
         if raw == final or raw in final.parents or final in raw.parents:
             raise ValueError("RAW and completed folders overlap")
+        if disc.get("repair"):
+            for saved in disc["repair"]["original"]["files"]:
+                if saved.get("skip"):
+                    continue
+                path = final / saved["target"]
+                if final not in path.resolve().parents or not path.is_file() or path.is_symlink():
+                    raise ValueError(f"Previously saved file is missing: {path.name}")
+                if saved.get("output_stamp") and list(direct_mkv._stamp(path)) != saved["output_stamp"]:
+                    raise ValueError(f"Previously saved file changed: {path.name}")
         sources, pairs = _plan_outputs(raw, final, disc)
         _check_episode_collisions(state, disc, final, set(pairs.values()))
         outputs = _publish_verified(store, token, sources, pairs, delete)

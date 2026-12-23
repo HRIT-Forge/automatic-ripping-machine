@@ -97,6 +97,8 @@ def confirm_position(state, disc, text):
     if target is None:
         raise ValueError("That disc is outside this session. Check your selected discs.")
     if target is not disc:
+        if disc.get("repair") or target.get("repair"):
+            raise ValueError("Keep the original disc assignment during gap recovery.")
         if target["state"] not in {"queued", "insert", "confirming"}:
             raise ValueError("That disc is already being processed or saved. Check the bay.")
         if (not planning.compatible(state, target, disc["drive"]) or

@@ -10,6 +10,8 @@ from . import worker
 
 def recheck(store, token, config, accept_partial=False):
     with store.owned(token, {"blocked", "insert"}) as (state, disc):
+        if disc.get("repair") and accept_partial and disc["state"] == "insert":
+            raise ValueError("Cancel recovery to return to the previously saved episodes.")
         if disc["state"] == "insert":
             if not accept_partial or disc.get("job") is not None or not disc.get("attempts"):
                 raise ValueError("No failed attempt is available to review.")
@@ -56,7 +58,7 @@ def raw_listing(store, token, config):
 
 def _matches(prev, row, same_label):
     """Match a title on this disc independently of skipped compilations or other groups."""
-    if prev.get("skip") or not prev.get("sec") or not row.get("sec"):
+    if (prev.get("skip") and not prev.get("check_error")) or not prev.get("sec") or not row.get("sec"):
         return False
     if prev.get("src") and row.get("src") and prev["src"] != row["src"]:
         return False
@@ -70,6 +72,28 @@ def _matches(prev, row, same_label):
         return (same_label and same_source and prev["name"] == row["name"]
                 and abs(before - after) <= before * .01)
     return True
+
+
+def gap_titles(disc, files):
+    """Reconcile the saved scan before requesting only previously failed track IDs."""
+    repair = disc["repair"]
+    original = repair["original"]
+    same_label = bool(original.get("label") and original["label"] == disc.get("label"))
+    fresh = {f["index"]: f for f in files}
+    selected = []
+    for old in original["files"]:
+        if old.get("skip") and old["index"] not in repair["indices"]:
+            continue
+        row = fresh.get(old["index"])
+        if not row or not _matches(dict(old, skip=False), row, same_label):
+            raise ValueError("Scan differs from the saved disc. Check the disc before recovering missing titles.")
+        if old["index"] in repair["indices"]:
+            # Saved assignments may have been renamed since the original failure.
+            row.update(unresolved=True, a=0, b=0, title="")
+            selected.append(row)
+    if not selected:
+        raise ValueError("No missing titles matched the scan.")
+    return selected
 
 
 def _candidate(attempt, row, label, root):

@@ -368,8 +368,9 @@ function board(keep=false){
  rememberExpanded();
  if(active.replay){replayBoard();return;}
  const discs=active.discs, done=discs.filter(d=>['verified','partial'].includes(d.state)), pending=discs.filter(d=>d.state==='review');
- const total=done.reduce((sum,d)=>sum+d.files.reduce((n,f)=>n+(!f.skip&&f.a?1+f.b-f.a:0),0),0);
- const extras=done.reduce((sum,d)=>sum+d.files.filter(f=>!f.skip&&!f.a).length,0);
+ const saved=done.concat(discs.filter(d=>d.repair).map(d=>d.repair.original));
+ const total=saved.reduce((sum,d)=>sum+d.files.reduce((n,f)=>n+(!f.skip&&f.a?1+f.b-f.a:0),0),0);
+ const extras=saved.reduce((sum,d)=>sum+d.files.filter(f=>!f.skip&&!f.a).length,0);
  const completed=done.length===discs.length;
  let lastS=-1;
  const previous=keep?$('#detail'):null;
@@ -415,9 +416,10 @@ function problemSummary(d){
 function nextAction(){
  const problem=active.discs.find(d=>d.state==='blocked'||(d.state==='insert'&&d.attempts?.length)),load=loadingDisc();
  const ready=active.discs.find(d=>d.state==='review');
- const scan=active.discs.find(d=>d.state==='selecting'&&!d.selected_titles),primary=scan||problem||ready;
+ const gap=active.discs.find(d=>d.state==='partial');
+ const scan=active.discs.find(d=>d.state==='selecting'&&!d.selected_titles),primary=scan||problem||ready||gap;
  return '<section class="box next-action"><div><h2>Next action</h2>'+
-  (primary?'<p>'+h(badge(primary.drive)+' · '+discName(primary)+(scan?' · choose titles before ripping':problem?' needs attention':' is ready to review'))+'</p>'+btn('select',scan?'Choose titles':problem?'Resolve problem':'Review episodes','primary','data-disc="'+primary.id+'"'):'<p>'+(load?'Ready for the next disc.':'No action needed.')+'</p>')+
+  (primary?'<p>'+h(badge(primary.drive)+' · '+discName(primary)+(scan?' · choose titles before ripping':problem?' needs attention':ready?' is ready to review':' has missing titles'))+'</p>'+btn('select',scan?'Choose titles':problem?'Resolve problem':ready?'Review episodes':'Review gap','primary','data-disc="'+primary.id+'"'):'<p>'+(load?'Ready for the next disc.':'No action needed.')+'</p>')+
   (load&&!active.loading?'<p class="next-load">Load next: <b>'+h(badge(load.drive)+' · '+discName(load))+'</b></p>'+btn('guideTrays','Open '+h(badge(load.drive)),primary?'small':'primary'):'')+'</div>'+btn('sound',soundOn?'Sound on':'Sound off','quiet small')+'</section>';
 }
 function titleGroup(f){
@@ -435,6 +437,7 @@ function sizeLabel(f){
 function pickControls(d,scan){
  const groups=grouped(d);
  const choices=(groups?['1','2']:[]).map(n=>btn('pick','Only group '+n+' ('+d.files.filter(f=>titleGroup(f)===n).length+')','small','data-group="'+n+'"')).join('');
+ if(d.repair)return '<div class="pick-controls"><strong id="picked" aria-live="polite"></strong>Confirm the episode number for each recovered title.</div>';
  const count=d.episode_count;
  return '<div class="pick-controls"><strong id="picked" aria-live="polite"></strong>'+
   '<span>'+(count?count+' episodes expected':'Episode count unknown')+'</span>'+
@@ -520,10 +523,15 @@ function previewSave(d,rows){
   const overlap=episodeNumbers(other.files,d.s).filter(n=>episodes.includes(n));
   if(overlap.length)warnings.push(ranges(overlap)+' already assigned to '+discName(other)+'.');
  }
+ if(d.repair){
+  const overlap=episodeNumbers(d.repair.original.files,d.s).filter(n=>episodes.includes(n));
+  if(overlap.length)warnings.push(ranges(overlap)+' already saved on this disc. Choose an unused number.');
+ }
+ if(d.repair&&kept.some(f=>!f.a))warnings.push('Assign an episode number to each recovered title.');
  const conflict=warnings.length>0;
  const guide=active.guide?.[d.s],outside=guide&&episodes.filter(n=>!guide[n]);
  if(outside?.length)warnings.push('Outside the guide · '+ranges(outside));
- if(d.episode_count&&episodes.length!==d.episode_count)warnings.push(episodes.length+' episode numbers assigned · '+d.episode_count+' expected. Check extras, ranges and gaps.');
+ if(!d.repair&&d.episode_count&&episodes.length!==d.episode_count)warnings.push(episodes.length+' episode numbers assigned · '+d.episode_count+' expected. Check extras, ranges and gaps.');
  if(d.incomplete||d.state==='partial')warnings.push('Check the gap left by missing titles.');
  const list=rows.map((r,i)=>{
   if(r.skip)return '';
@@ -578,6 +586,10 @@ function detail(){
  const list=d.files||[],included=list.filter(f=>!f.skip);
  let content='';
  if(d.state==='selecting')content=scanList(d);
+ else if(d.repair&&['blocked','insert'].includes(d.state)){
+  content='<p class="message">'+h(d.state==='blocked'?problemSummary(d):'Load '+discName(d)+' in '+badge(d.drive)+'. Only missing titles will be recovered.')+'</p>'+
+   btn('retry','Retry missing titles · choose bay','primary')+btn('openRaw','Open RAW file list','quiet');
+ }
  else if(blocked)content='<p class="message blocked">'+h(problemSummary(d))+'</p><div class="recovery-actions">'+
   btn('recheck','Recheck saved files','primary')+btn('retryMissing','Re-rip missing / failed · keep partials')+
   btn('retry','Rescan disc · choose titles again')+btn('acceptPartial','Skip missing / failed files · review the rest')+btn('openRaw','Open RAW file list','quiet')+'</div>';
@@ -585,7 +597,7 @@ function detail(){
   const previous=d.attempts[d.attempts.length-1];
   content='<p class="message blocked">Previous attempt: '+h(problemSummary(previous))+'</p><p class="review-hint">Re-rip pending in '+h(badge(d.drive))+'. Load the disc there, or choose another empty bay below. Previous RAW files are kept.</p><div class="recovery-actions">'+btn('retryMissing','Re-rip missing / failed · choose bay','primary')+btn('retry','Rescan disc · choose bay')+btn('acceptPartial','Skip missing / failed files · review the rest')+'</div>';
  }
- else if(done&&!renaming)content='<p class="message '+(d.state==='partial'?'review':'verified')+'">'+included.length+' files saved'+(d.state==='partial'?' · some episodes are still missing.':'.')+'</p><ul class="episode-summary">'+included.map(f=>'<li>'+h(number(f)+(f.title?' · '+f.title:''))+'</li>').join('')+'</ul>'+btn('editNames','Rename MKV files');
+ else if(done&&!renaming)content='<p class="message '+(d.state==='partial'?'review':'verified')+'">'+included.length+' files saved'+(d.state==='partial'?' · some episodes are still missing.':'.')+'</p><ul class="episode-summary">'+included.map(f=>'<li>'+h(number(f)+(f.title?' · '+f.title:''))+'</li>').join('')+'</ul>'+(d.state==='partial'?'<div class="recovery-actions">'+btn('retryGaps','Re-rip missing titles','primary')+btn('openRaw','Open RAW file list','quiet')+'</div>':'')+btn('editNames','Rename MKV files');
  else if(d.state==='confirming')content='<p class="message review">Confirm the printed disc label in '+h(badge(d.drive))+'.</p>'+btn('confirmLoad','Confirm disc','primary');
  else if(list.length){
   if(renaming){
@@ -593,10 +605,11 @@ function detail(){
    content+=numberingContext(d)+'<p class="message review">Rename completed MKVs. Check each current and proposed filename before saving. Excluded files stay unchanged.</p>'+
     (first?numberControls(d,first,true):'')+
     (d.state==='partial'?'<p class="review-hint">Check numbering gaps for missing episodes after renumbering.</p>':'');
-  }else if(review)content+=numberingContext(d)+(d.incomplete?'<p class="message blocked">Missing or failed files will be skipped. Keep their episode-number gaps; the manual follow-up report records them.</p>':'')+'<p class="message review">Check Save for the titles you want. Unchecked files stay in RAW. Mark bonuses as Extra before numbering.</p>'+
+  }else if(review&&d.repair)content+='<p class="message review">Already saved on this disc · '+ranges(episodeNumbers(d.repair.original.files,d.s))+'. Check the recovered title before choosing its episode number.</p>';
+  else if(review)content+=numberingContext(d)+(d.incomplete?'<p class="message blocked">Missing or failed files will be skipped. Keep their episode-number gaps; the manual follow-up report records them.</p>':'')+'<p class="message review">Check Save for the titles you want. Unchecked files stay in RAW. Mark bonuses as Extra before numbering.</p>'+
    (list.some(f=>f.suggestion)?'<p class="review-hint">Suggestions use the preceding disc and aired episode guide. DVD order may differ.</p>':'');
   const manual=review&&!renaming;
-  const unchecked=manual&&!d.saved_names&&d.episode_count&&included.length>d.episode_count;
+  const unchecked=manual&&!d.repair&&!d.saved_names&&d.episode_count&&included.length>d.episode_count;
   const reused=included.filter(f=>f.reused_from).length;
   if(manual&&reused)content+='<p class="review-hint">Reused '+reused+' of '+included.length+' verified files from earlier RAW folders.</p>';
   if(manual)content+=pickControls(d,false);
@@ -614,6 +627,7 @@ function detail(){
   else if(review)content+='<div class="actions">'+btn('approve','Review selected files','primary')+'<small>Excluded originals stay in RAW.</small></div>';
  }else content='<p class="blank">'+h(d.state==='insert'?'Waiting for '+discName(d)+' in '+badge(d.drive)+'.':'Waiting for the disc scan.')+'</p>';
  if(d.state==='insert'&&!d.attempts?.length)content+='<div class="recovery-actions">'+btn('loadSelected','Load this disc in '+h(badge(d.drive)),'primary')+'</div>';
+ if(d.repair&&!d.saved_names&&['blocked','insert','review'].includes(d.state))content+=btn('cancelRepair','Return to Saved with gaps','quiet');
  $('#detail').innerHTML='<div class="cardhead"><div><h2>'+discName(d)+'</h2><div class="sub">'+h(d.drive?badge(d.drive):'Not assigned to a bay')+'</div></div>'+tag(d.state)+'</div>'+content+fileInspection(d);
  if(d.state==='selecting'||review&&!renaming)updatePicks();
  if(review&&!renaming&&$$('.save-file:not(:checked)').length)changes(false);
@@ -865,12 +879,15 @@ document.addEventListener('click',event=>{
    const result=await api(renaming?'rename':'approve',{id,disc:selected,job:disc.job,previous:renameTargets,changes:rows});
    modal.close();view(result,renaming?selected:0);
    message(renaming?'Completed MKV filenames updated.':'Disc approved. '+rows.filter(f=>!f.skip).length+' files saved.');break;}
+  case 'cancelRepair':view(await api('cancel_repair',{id,disc:selected,job:disc.job}),selected);break;
+  case 'retryGaps':
   case 'retryMissing':
   case 'retry': {
    const options=retryBayOptions(disc);
    const noScan=action==='retryMissing'&&!(disc.files?.length||(disc.state==='insert'&&disc.attempts?.at(-1)?.files?.length));
-   const mode=action==='retryMissing'&&!noScan?'missing':'all';
+   const mode=action==='retryGaps'?'gaps':action==='retryMissing'&&!noScan?'missing':'all';
    showDialog('Choose a bay for the re-rip','<p>'+h(discName(disc))+' · Previous RAW files are kept.</p>'+
+    (mode==='gaps'||disc.repair?'<p>Only missing tracks will be requested. Your saved MKVs and episode numbers stay unchanged.</p>':'')+
     '<p>ARM checks earlier RAW folders for this disc and only rips selected titles that still need a valid file.</p>'+
     (mode==='missing'?'<p>Any previous title selection is kept. If you never chose titles, an unknown or mismatched episode count will pause copying for review.</p>':'')+
     (noScan?'<p>No title scan was saved, so missing titles cannot be identified. Re-rip the disc to scan it again. Previous RAW files are kept.</p>':'')+

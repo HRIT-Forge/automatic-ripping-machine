@@ -60,12 +60,16 @@ class Store:
                    (json.dumps(state), int(state["active"]), state["id"]))
 
     @contextmanager
-    def update(self, key):
+    def update(self, key, reopen=False):
         with self._db(True) as db:
             row = db.execute("SELECT data FROM batch WHERE id=?", (key,)).fetchone()
             if not row:
                 raise ValueError("Unknown series session.")
             state = json.loads(row[0])
+            if reopen and not state["active"]:
+                if db.execute("SELECT 1 FROM batch WHERE active AND id!=?", (key,)).fetchone():
+                    raise ValueError("Pause the other series before recovering this disc.")
+                state["active"] = True
             yield state
             self._save(db, state)
 
@@ -197,9 +201,9 @@ class Store:
             return state["id"], disc["id"], job
 
     @contextmanager
-    def owned(self, token, states):
+    def owned(self, token, states, reopen=False):
         key, number, job = token
-        with self.update(key) as state:
+        with self.update(key, reopen) as state:
             disc = pick(state, number)
             if disc["job"] != job or disc["state"] not in states:
                 raise ValueError("Stale drive assignment. Refresh Series.")
@@ -232,7 +236,18 @@ class Store:
         return previous
 
     def retry(self, key, number, job, inventory, mode="all", drive=None):
-        with self.owned((key, number, job), {"blocked", "insert"}) as (state, disc):
+        states = {"partial"} if mode == "gaps" else {"blocked", "insert"}
+        with self.owned((key, number, job), states, reopen=mode == "gaps") as (state, disc):
+            if mode == "gaps":
+                if state.get("loading"):
+                    raise ValueError("Finish guided loading before recovering this disc.")
+                gaps = [f["index"] for f in disc["files"] if f.get("skip") and
+                        (f.get("check_error") or f.get("missing_episode")) and not f.get("play_all_candidate")]
+                if not gaps:
+                    raise ValueError("No missing titles were recorded for this disc.")
+                disc["repair"] = dict(indices=gaps, original={k: v for k, v in disc.items() if k != "attempts"})
+            if disc.get("repair"):
+                mode = "all"  # Always match the original gaps, even after an interrupted repair.
             previous = self._retry_attempt(state, disc, mode)
             path = disc["drive"] if drive is None else drive
             drives = [row for row in inventory() if row["path"] == path]
@@ -244,7 +259,8 @@ class Store:
                 raise ValueError("The selected bay is unavailable or cannot read this disc. Choose another bay.")
             # This explicit retry may eject the failed disc, but never a live job.
             # A failed hardware operation leaves the blocked attempt intact.
-            opened = tray.eject_rejected(path) if path == disc["drive"] else tray.open_empty(path)
+            opened = (tray.eject_rejected(path) if path == disc["drive"] and disc["state"] != "partial"
+                      else tray.open_empty(path))
             for other in state["discs"]:
                 if other is not disc and other["drive"] == path and other["state"] == "insert":
                     other.update(state="queued", drive=None)
@@ -252,13 +268,27 @@ class Store:
                                          selection_confirmed=previous.get("selection_confirmed", False),
                                          excluded_indices=previous.get("excluded_indices", []))
                                     if mode == "missing" and not previous.get("awaiting_selection") else None)
-            if disc["state"] == "blocked":
+            if disc["state"] in {"blocked", "partial"}:
                 disc.setdefault("attempts", []).append(previous)
             disc.update(drive=path, state="insert", selection_confirmed=False, awaiting_selection=False,
                         reason="Insert the requested disc in the open bay and close the tray.",
                         label="", evidence="", files=[], job=None, raw="", probe="", owner=None,
                         source="", needs_confirmation=False, skipped_titles=[], incomplete=False, selected_titles=None)
             state["loading"] = dict(run=secrets.token_hex(12), queue=[disc["id"]], tray=opened)
+
+    def cancel_repair(self, token):
+        with self.owned(token, {"insert", "blocked", "review"}) as (state, disc):
+            if not disc.get("repair") or disc.get("saved_names"):
+                raise ValueError("This repair cannot be cancelled.")
+            if (state.get("loading") or {}).get("queue") == [disc["id"]]:
+                state.pop("loading")
+            attempts = disc["attempts"]
+            if disc.get("raw"):
+                attempts.append({k: disc.get(k) for k in ("job", "raw", "label", "files", "reason", "drive")})
+            original = disc["repair"]["original"]
+            disc.clear()
+            disc.update(original, attempts=attempts)
+            plan.assign(state)
 
     def select_titles(self, token, indices):
         with self.owned(token, {"selecting"}) as (_, disc):
@@ -340,6 +370,11 @@ class Store:
                 locked = disc.get("saved_names", {}).get(f["name"])
                 if locked and name != locked:
                     raise ValueError(f"Previous save may have created {locked}. Retry with the same name.")
+            if disc.get("repair"):
+                allowed = set(disc["repair"]["indices"])
+                if any(f["index"] not in allowed or f["s"] != disc["s"] or (not f.get("skip") and not f["a"])
+                       for f in files):
+                    raise ValueError("Only missing tracks from this season can be recovered.")
             self.check_overlap(state, disc, episodes)
             for f, target in zip(files, names):
                 f["target"] = target
@@ -349,6 +384,10 @@ class Store:
     @staticmethod
     def check_overlap(state, disc, episodes):
         for other in state["discs"]:
+            if other.get("repair"):
+                _, protected = plan.naming(state, other, other["repair"]["original"]["files"])
+                if episodes & protected:
+                    raise ValueError("Episode already saved. Choose an unassigned episode number.")
             if other is not disc and other["state"] in {"verified", "partial", "publishing"}:
                 _, already = plan.naming(state, other, other["files"])
                 if episodes & already:
@@ -360,6 +399,12 @@ class Store:
                 for row in disc["files"]:
                     if not row.get("skip"):
                         row["output_stamp"] = stamps[row["target"]]
+            repair = disc.pop("repair", None)
+            if repair:
+                recovered = {f["index"]: f for f in disc["files"] if not f.get("skip")}
+                disc["files"] = [recovered.get(f["index"], f) for f in repair["original"]["files"]]
+                disc["incomplete"] = bool(set(repair["indices"]) - recovered.keys())
+                disc["skipped_titles"] = repair["original"].get("skipped_titles", [])
             disc.pop("saved_names", None)
             disc.pop("owner", None)
             disc.update(state="partial" if disc.get("incomplete") else "verified", reason="")

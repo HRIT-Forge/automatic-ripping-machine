@@ -190,6 +190,8 @@ def action():
         elif op in {"retry", "recheck", "accept_partial", "open_raw"}:
             result = _recovery_action(op, store, key, data)
             return result if result is not None else jsonify(snapshot(store, key))
+        elif op == "cancel_repair":
+            store.cancel_repair((key, data["disc"], data["job"]))
         elif op == "replace_disc":
             store.request_replacement(key, data)
         elif op == "select_titles":

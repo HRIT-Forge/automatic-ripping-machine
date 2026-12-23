@@ -17,6 +17,8 @@ def exclude_combined(disc):
 
 
 def suggest_episodes(state, disc):
+    if disc.get("repair"):
+        return
     # A missing episode still occupies its place. A deliberate exclusion or extra does not.
     rows = [f for f in disc.get("files", []) if (not f.get("skip") or f.get("check_error"))
             and not (f.get("a") == 0 and not f.get("unresolved"))]

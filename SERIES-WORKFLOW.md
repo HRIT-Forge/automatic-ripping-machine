@@ -116,3 +116,10 @@ Requesting another disc with **Load this disc**, or confirming a re-rip in anoth
 Open the Series session, select a completed disc (including **Saved with gaps**) in **Disc queue**, then choose **Rename MKV files**. If disc 2 was saved first, set **First episode** to the number after disc 1’s last episode and click **Renumber in track order**. This keeps the length of each episode range and skips extras and exclusions. Adjust individual assignments to preserve any missing episodes. Compare current and proposed names, then choose **Review MKV filenames** and confirm **Rename files**.
 
 This updates the completed MKVs and the session record. RAW files and other discs stay unchanged. The completed filesystem must support hard links. Series refuses conflicting destinations and uses temporary links to restore original names if saving fails. If the process is killed mid-rename, check the show folder for a hidden `.series-rename-*` directory containing links under the original names before retrying.
+
+
+### Recover a disc saved with gaps
+
+Select **Saved with gaps** and choose **Re-rip missing titles**. Pick an empty compatible bay and insert the original disc when prompted. A finished session reopens for recovery. ARM checks the scan against the saved disc, searches earlier RAW folders and requests only missing or failed tracks that still need copying. Previously published files and deliberately excluded titles stay untouched.
+
+Review the recovered titles and enter their episode numbers. The original assignments remain reserved. **Return to Saved with gaps** cancels a pending recovery or leaves an unsuccessful attempt for later. Once all gaps are saved, the disc is marked complete.
