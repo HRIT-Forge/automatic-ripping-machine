@@ -49,4 +49,4 @@ def needs_review(session, disc, files):
     if prior.get("selection_confirmed") or prior.get("excluded_indices"):
         return False  # Only an explicit choice can stand in for review on a retry.
     count = disc.get("episode_count")
-    return session.get("title_review") == "always" or not count or len(files) != count
+    return session.get("title_review") in {"always", "batch"} or not count or len(files) != count

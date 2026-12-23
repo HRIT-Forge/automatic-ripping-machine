@@ -270,6 +270,7 @@ class Store:
                                     if mode == "missing" and not previous.get("awaiting_selection") else None)
             if disc["state"] in {"blocked", "partial"}:
                 disc.setdefault("attempts", []).append(previous)
+            disc.pop("approved_next", None)
             disc.update(drive=path, state="insert", selection_confirmed=False, awaiting_selection=False,
                         reason="Insert the requested disc in the open bay and close the tray.",
                         label="", evidence="", files=[], job=None, raw="", probe="", owner=None,
@@ -289,6 +290,20 @@ class Store:
             disc.clear()
             disc.update(original, attempts=attempts)
             plan.assign(state)
+
+    def approve_scans(self, key, requests):
+        # A stale job invalidates the entire batch before any drive starts.
+        with self.update(key) as state:
+            if (not state["active"] or state.get("title_review") != "batch" or
+                    not isinstance(requests, list) or not requests or not all(isinstance(r, dict) for r in requests)):
+                raise ValueError("No active scan review.")
+            discs = [pick(state, r["disc"]) for r in requests]
+            for disc, request in zip(discs, requests):
+                if (disc["state"] != "selecting" or disc["job"] != request["job"] or disc.get("selected_titles")
+                        or disc.get("repair") or disc.get("needs_confirmation")):
+                    raise ValueError("A disc changed. Refresh and review the scans again.")
+                episodes = plan.approve_scan(state, disc, request["choices"])
+                self.check_overlap(state, disc, episodes)
 
     def select_titles(self, token, indices):
         with self.owned(token, {"selecting"}) as (_, disc):
@@ -389,6 +404,12 @@ class Store:
                 _, protected = plan.naming(state, other, other["repair"]["original"]["files"])
                 if episodes & protected:
                     raise ValueError("Episode already saved. Choose an unassigned episode number.")
+            if (other is not disc and other.get("approved_next")
+                    and other["state"] in {"selecting", "ripping", "verifying"}):
+                selected = other.get("selected_titles")
+                if any((f["s"], f["a"]) in episodes for f in other["files"]
+                       if selected is None or f["index"] in selected):
+                    raise ValueError("Episode numbers overlap with an approved scan.")
             if other is not disc and other["state"] in {"verified", "partial", "publishing"}:
                 _, already = plan.naming(state, other, other["files"])
                 if episodes & already:

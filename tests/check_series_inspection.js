@@ -197,7 +197,15 @@ context.inputs=['','X','1','2'].map(value=>({value}));
 const sequence=vm.runInContext('numberPlan(23,inputs,group,7)',context);
 assert.deepEqual(Array.from(sequence,x=>[x.season,x.start]),[[7,23],[7,24],[8,1]]);
 assert.equal(vm.runInContext('numberPlan(5,inputs,group,8)',context),null);
-vm.runInContext("active={guide:{},discs:[group,{...group,d:1,state:'verified',files:[{s:7,a:24,b:24}]}]};group.first_unknown=true",context);
+vm.runInContext("active={guide:{},discs:[group,{...group,id:1,d:1,state:'verified',files:[{s:7,a:24,b:24}]}]};group.first_unknown=true",context);
 assert.equal(vm.runInContext('number(groupContext(group).start)',context),'S08E01');
 assert.match(vm.runInContext('inventoryPanel({files:[],raw:{},issues:[]})',context),/0 of 6 planned episodes/);
 console.log('Passed combined season rollover, extras, limits and offline coverage.');
+
+context.scan={files:[1410,1415,235,1421,4246].map((sec,i)=>({sec,index:i,name:'title_t0'+i+'.mkv',possible_play_all:i===4}))};
+assert.deepEqual(Array.from(vm.runInContext('scanHints(scan)',context)),['','','Possible extra','','Possible Play All']);
+assert.equal(vm.runInContext('scanPoint(group,25).s',context),8);
+assert.equal(vm.runInContext('scanPoint(group,31)',context),null);
+assert.equal(vm.runInContext('scanFirst(group,new Map([[1,23]]))',context),23);
+assert.equal(vm.runInContext('scanFirst(group,new Map())',context),25);
+console.log('Passed scan review suggestions, ordering and bounds.');

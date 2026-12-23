@@ -34,18 +34,33 @@ For a **Check disc** failure, **Rescan disc** opens that disc's assigned bay, in
 
 1. **Find editions** sends the show name to TheDiscDb through GitHub, TVmaze and English Wikipedia. The other set details help rank candidates locally. **Plan manually** skips these lookups.
 2. A physical edition supplies disc and title information where available. Wikipedia provides reference links and explicit set totals when found. TVmaze supplies aired order. An aired episode number alone cannot identify a track. An incomplete title match stays in review.
-3. Enter disc counts by season when a physical edition is unavailable. Leave a count blank to exclude that season for now. A partial plan reserves only the selected discs. For **Episodes per disc**, enter a single count such as `8`, a list in disc order such as `8,8,6`, or leave it blank if unknown.
+3. Enter disc counts by season when a physical edition is unavailable. Leave a count blank to exclude that season for now. A partial plan reserves only the selected discs. In separate review mode, use **Episodes per disc** to enter a single count such as `8`, a list in disc order such as `8,8,6`, or leave it blank if unknown.
 4. Start the session with the selected bays empty. Keep the Series page open to see insertion prompts. The page checks status every 3.5 seconds while visible. A mismatched or incomplete label holds that job before the ripper starts. The default 30-minute timeout blocks that job for a retry. Other drives continue. An edit can use another pending disc in this session. A disc already being processed or saved cannot be claimed.
 
 An exact edition match must still pass the independent title and file checks. Confirming the disc position does not establish episode order.
 
 ## Review the scan before copying
 
-The default **When the count differs or is unknown** compares the expected episodes with eligible titles after the existing Play All filter. The expected count comes from the selected edition’s episode assignments or your setup entries. A season total alone cannot identify disc boundaries. Choose **Every disc** if an extra could replace an episode without changing the count.
+For an episode guide or a manual plan, **Review scans together** is the default.
+Enter disc counts for each printed season or group. The scan supplies the title list.
+Once the drives are ready, open **Review scans**. Each checked title takes one episode
+number in disc and scan order. Short or long outliers, likely Play All titles and
+recognized alternate groups start unchecked. These are suggestions. Check the order
+against the packaging, particularly when alternate versions have similar lengths.
+
+**Rip and save** approves the displayed numbers together. Each drive copies its
+chosen titles and saves the MKVs after verification. A later disc can finish first
+without shifting the numbering. A disc with no titles checked stays waiting until
+its selection timeout. Close and reopen the review to include new scans.
+For extras, ranges or gaps, use **Rip this disc separately and name files later**.
+A failed verification blocks the disc. An unexpected output name that matches by
+title suffix and runtime still goes to Review.
+
+For physical editions and separate reviews, **Review separately when the count differs or is unknown** compares the expected episodes with eligible titles after the existing Play All filter. The expected count comes from the selected edition’s episode assignments or your setup entries. A season total alone cannot identify disc boundaries. Choose **Review each disc separately** if an extra could replace an episode without changing the count.
 
 When **Choose titles** appears, inspect the MakeMKV filenames, durations and estimated sizes. Check individual files or use the optional filename group buttons, then adjust any row. The group shortcuts only change checkboxes. **Rip selected titles** sends only the selected track numbers still needed to MakeMKV. Unchecked titles stay on the disc. Other bays can continue. Selection uses the disc confirmation timeout (30 minutes by default). A missing-only retry keeps an explicit selection. If you never chose titles, the usual review rules apply before any files are reused or copied. Use **Rescan disc** to choose again when review is required.
 
-After verification, check **Save** for each file you want to publish. Assign bonuses as **Extra**, or leave them unchecked in RAW. **Number selected in order** skips unchecked files and extras. Adjust ranges and gaps before **Review selected files**, then confirm the preview. New sessions default to reviewing even exact edition matches. **Review seasons** compares completed filenames with the guide and shows the disc records and RAW counts. File counts cannot establish episode identity or playback quality.
+In separate review, after verification, check **Save** for each file you want to publish. Assign bonuses as **Extra**, or leave them unchecked in RAW. **Number selected in order** skips unchecked files and extras. Adjust ranges and gaps before **Review selected files**, then confirm the preview. New sessions default to reviewing even exact edition matches. **Review seasons** compares completed filenames with the guide and shows the disc records and RAW counts. File counts cannot establish episode identity or playback quality.
 
 ## Optional AI estimates
 
@@ -132,7 +147,7 @@ Leave the separate Season 8 disc count blank. The episode guide supplies season 
 For manual setup or a different cut, enter totals such as `24,6` in Episodes per season.
 The series saves these boundaries locally. No AI service or URL is required.
 
-Episodes per disc is a separate field. Supply counts in physical order if known, so
+In separate review, Episodes per disc is a separate field. Supply counts in physical order if known, so
 drives can finish out of order. Otherwise leave it blank and select titles after
 scanning. When the previous disc is verified, its last saved episode supplies the next
 starting point. You can also choose a starting season and episode in Review.

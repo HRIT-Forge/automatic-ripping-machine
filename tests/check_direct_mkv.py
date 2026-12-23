@@ -355,6 +355,45 @@ class DirectMKV(unittest.TestCase):
         with self.assertRaises(ValueError):
             store.select_titles(token, [2])
 
+    def test_batch_selection_is_atomic_and_reserves_numbers_before_copy(self):
+        from arm.series_guide import planning, worker
+        from arm.series_guide.store import Store
+        store = Store(self.root / "arm.db")
+        drives = ["/dev/sr0", "/dev/sr1"]
+        opts = dict(title="Show", year=2020, drives=drives, titleReview="batch",
+                    seasons=[dict(s=1, through=2, totals=[2, 4], count=2)])
+        state = store.start(planning.make_session(opts, dict(provider="manual"), drives))
+        key = state["id"]
+        tokens = [store.claim(path, i+1, f"Show_S1D{i+1}") for i, path in enumerate(drives)]
+        for token in tokens:
+            store.begin_load(token)
+            with store.owned(token, {"checking"}) as (_, d):
+                files = [dict(name=f"title_t{i:02d}.mkv", index=i, sec=1400, s=1, a=0, b=0,
+                              title="", unresolved=True) for i in range(4)]
+                d.update(state="selecting", files=files, raw=str(self.raw), skipped_titles=[])
+        first = dict(disc=1, job=1, choices=[dict(index=i, s=1, a=n) for n, i in enumerate([0, 2], 1)])
+        second = dict(disc=2, job=2, choices=[dict(index=0, s=2, a=1)])
+        for invalid in [[second], [first, dict(second, job=3)], [first, first],
+                        [first, dict(second, choices=[dict(index=0, s=2, a=2)])]]:
+            with self.assertRaises(ValueError):
+                store.approve_scans(key, invalid)
+            self.assertTrue(all(store.selection_pending(t) for t in tokens))
+        store.approve_scans(key, [first, second])
+        config = dict(vars(self.job.config), DELRAWFILES=False)
+        Path(config["COMPLETED_PATH"]).mkdir()
+        with patch.object(worker, "check_video", return_value=1400), patch.object(worker, "process_identity", return_value=[1, 1]):
+            rows = worker._wait_for_titles(store, tokens[1], 1)
+            self.assertEqual(planning.code(rows[0]), "S02E01")
+            self.assertTrue(worker.verify(store, tokens[1], self.raw, config))
+            worker.publish(store, tokens[1], config)
+            self.assertTrue((self.final / "Show-S02E01.mkv").exists())
+            rows = worker._wait_for_titles(store, tokens[0], 1)
+            self.assertEqual([planning.code(f) for f in rows], ["S01E01", "S01E02"])
+            with self.assertRaisesRegex(ValueError, "not written"):
+                worker.verify(store, tokens[0], self.raw, config)
+        self.assertEqual([d["state"] for d in store.view()[0]["discs"]], ["blocked", "verified"])
+        self.assertFalse((self.final / "Show-S01E01.mkv").exists())
+
     def series_name_verification(self):
         from arm.series_guide import planning
         from arm.series_guide.store import Store

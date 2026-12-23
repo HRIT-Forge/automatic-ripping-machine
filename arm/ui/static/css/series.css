@@ -174,3 +174,18 @@ footer a:first-of-type{margin-left:auto}.loading{margin:100px auto;text-align:ce
 
 .numbering label{font-weight:600}.numbering input{font:600 16px var(--mono)}
 #numberPreview{flex-basis:100%;font-size:14px;color:var(--teal)}
+
+dialog:has(#scan-review){width:min(800px,96vw)}
+.scan-disc{border:1px solid var(--rule);border-radius:12px;margin:16px 0;overflow:hidden}
+.scan-disc h3,.scan-disc .actions,.separate-scan{margin:14px 18px}
+.scan-disc .scan-row{grid-template-columns:auto minmax(0,1fr) auto 105px 90px}
+.scan-disc small{display:block;color:var(--dim)}
+.scan-disc strong:last-child{text-align:right}
+.scan-footer{position:sticky;bottom:-24px;background:white;border-top:1px solid var(--rule);padding:12px 0 18px}
+.scan-footer p{margin:0 0 10px}
+.scan-footer button{margin-right:10px}
+@media(max-width:620px){
+ .scan-disc .scan-row{grid-template-columns:auto minmax(0,1fr) auto}
+ .scan-disc .scan-row span:first-of-type{grid-column:2;text-align:left}
+ .scan-disc .scan-row strong{grid-column:3;grid-row:1}
+}

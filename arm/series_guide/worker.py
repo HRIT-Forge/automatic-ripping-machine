@@ -45,7 +45,7 @@ def _wait_for_titles(store, token, seconds):
         excluded = {f["index"] for f in disc["files"]} - selected
         files = _filter_titles(disc, disc["files"], excluded)
         disc.update(state="ripping", files=files, exact=False, awaiting_selection=False, selection_confirmed=True,
-                    reason="Selected titles require review.")
+                    reason="Episode names approved." if disc.get("approved_next") else "Selected titles require review.")
         return files
 
 
@@ -57,7 +57,7 @@ def _filter_titles(disc, files, excluded):
                                   for f in files if f["index"] in excluded)
     kept = [f for f in files if f["index"] not in excluded]
     for row in kept:
-        if not row.get("matched"):
+        if not row.get("matched") and not disc.get("approved_next"):
             row.update(a=0, b=0, title="", unresolved=True)
     return kept
 
@@ -84,7 +84,16 @@ def preflight(job, raw, mode):
         if any(not t.get("name") or not t.get("sec") for t in observations):
             raise ValueError("Incomplete title information. Retry the disc.")
         selected, skipped = split_play_all(observations, disc["tracks"])
+        batch_scan = session.get("title_review") == "batch" and not disc.get("repair") and not disc.get("retry_source")
+        if batch_scan:
+            selected = observations
         files, confident, note = plan.suggest(session, disc, selected)
+        if batch_scan:
+            combined = {t["index"] for t in skipped}
+            for f in files:
+                if f["index"] in combined:
+                    f["possible_play_all"] = True
+            skipped = []
         disc["skipped_titles"] = skipped
         if skipped:
             ctx.setdefault("selected_indices", [t["index"] for t in selected])
@@ -188,6 +197,9 @@ def verify(store, token, raw_path, config, accept_partial=False):
         if errors or unlisted or not any(not f.get("skip") for f in disc["files"]):
             disc.update(state="blocked", reason=snapshot["check_summary"])
             problem = snapshot["check_summary"]
+        elif (not accept_partial and disc.get("approved_next") and state.get("title_review") == "batch"
+              and not disc.get("repair") and not any(f.get("skip") or f.get("scan_name") for f in disc["files"])):
+            plan.naming(state, disc, disc["files"])
         elif state.get("review_all") or not disc["exact"] or accept_partial:
             disc.update(state="review", reason="Review the suggested episode assignments before saving.")
             plan.assign(state)

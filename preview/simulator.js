@@ -69,7 +69,7 @@ function accept(d){
  d.files=rows(active,d);
  d.exact=active.provider==='disc';
  if(d.exact)d.episode_count=d.n;
- const choose=active.titleReview==='always'||d.episode_count!==d.files.length;
+ const choose=['always','batch'].includes(active.titleReview)||d.episode_count!==d.files.length;
  d.state=choose?'selecting':d.exact&&!active.review_all?'verified':'review';
  d.reason=d.exact?'':'Review the suggested episode order, then approve this disc.';
  assign(active);
@@ -105,14 +105,14 @@ window.armSeriesDemo=async(op,p)=>{
    let first=row.start;
    for(let i=0;i<row.count;i++){
     const count=Array.isArray(row.per)?row.per[i]:row.per;
-    discs.push({...newDisc(discs.length+1,row.s,row.disc+i,first,count||4),episode_count:count,
+    discs.push({...newDisc(discs.length+1,row.s,row.disc+i,first,count||4),episode_count:count,first_unknown:!count&&i>0,
      ...(row.through>row.s?{through:row.through,sizes:row.totals,first_unknown:!count&&i>0}:{})});
     first+=count||4;
    }
   }
   if(!p.drives.length||!discs.length||discs.length>300)throw Error('Select your drives and 1–300 discs.');
   const title=p.title||q;
-  active={id:String(++job),titleReview:p.titleReview,review_all:p.reviewAll,title,year:p.year,provider:p.key==='map'?'disc':'manual',guide:{},drives:p.drives,
+  active={id:String(++job),titleReview:p.titleReview,title_review:p.titleReview,review_all:p.reviewAll,title,year:p.year,provider:p.key==='map'?'disc':'manual',guide:{},drives:p.drives,
     active:true,folder:title+(p.year?' ('+p.year+')':''),discs,edition:p.key==='map'?'Sample edition · DVD':'Disc order'};
   history.unshift(active);assign(active);
   const ex=window.armSeriesExample;
@@ -193,6 +193,15 @@ window.armSeriesDemo=async(op,p)=>{
   else{
    d.evidence='Season and disc match';accept(d);
   }
+ }
+ if(op==='approve_scans'){
+  for(const scan of p.scans){
+   const disc=active.discs.find(x=>x.id===scan.disc);
+   disc.skipped_titles=disc.files.filter(f=>!scan.choices.some(c=>c.index===f.index));
+   disc.files=scan.choices.map(c=>({...disc.files.find(f=>f.index===c.index),...c,b:c.a,unresolved:false,title:''}));
+   disc.state='verified';
+  }
+  assign(active);
  }
  if(op==='select_titles'){
   const chosen=d.files.filter(f=>p.indices.includes(f.index));

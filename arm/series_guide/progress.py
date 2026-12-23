@@ -9,6 +9,8 @@ from .planning import group_start, position
 
 def exclude_combined(disc):
     """Apply the same conservative selection rule to legacy and new scans."""
+    if disc.get("approved_next"):
+        return
     _, combined = split_play_all(disc.get("files", []), disc.get("tracks", []))
     ids = {f["index"] for f in combined}
     for item in disc.get("files", []):

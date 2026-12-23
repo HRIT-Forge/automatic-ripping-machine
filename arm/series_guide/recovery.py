@@ -25,6 +25,7 @@ def recheck(store, token, config, accept_partial=False):
         if not disc.get("raw") or not disc.get("files"):
             raise ValueError("No saved scan to check. Re-rip this disc; previous RAW files are kept.")
         raw = disc["raw"]
+        disc.pop("approved_next", None)
         disc.update(state="ripping", exact=False, owner=worker.process_identity())
     try:
         if disc.get("attempts") and not disc.get("awaiting_selection"):

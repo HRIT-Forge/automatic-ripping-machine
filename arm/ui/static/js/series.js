@@ -198,11 +198,12 @@ function configure(){
   (pack.episodeCounts?'<p class="hint">'+pack.episodeCounts.reduce((a,b)=>a+b,0)+' episodes · '+pack.episodeCounts.map((n,i)=>'S'+pad(i+1)+' ('+n+')').join(' · ')+'</p>':'')+
   (pack.orderNote?'<p class="message review">'+h(pack.orderNote)+'</p>':'')+references(pack.references)+
   '<div id="seasons">'+rows+'</div>'+btn('addSeason','+ Add row','small')+
-  '<p class="sub">Enter one episode count for all discs or a comma-separated list in disc order, such as 8,8,6. Leave blank to choose titles after each scan.</p>'+advisorPanel();
+  '<p class="sub" id="batch-help">Review all ready drives together. Select one title per episode and check the proposed order before copying. No episode counts per disc needed.</p>'+
+  '<p class="sub" id="per-help">Enter one episode count for all discs or a comma-separated list in disc order, such as 8,8,6. Leave blank to choose titles after each scan.</p>'+advisorPanel();
  }
  main.innerHTML='<section class="box setup"><div id="stepper">'+steps(2)+'</div><div class="eyebrow">'+h(pack.title)+' '+h(pack.year||'')+'</div>'+
  '<form id="setup"><section id="inventory"><h2>Plan the disc order</h2>'+selection+
- '<div class="review-settings"><label>Choose titles before ripping<select name="titleReview"><option value="mismatch">When the count differs or is unknown</option><option value="always">Every disc</option></select></label>'+
+ '<div class="review-settings"><label>Review method<select name="titleReview">'+(exact?'':'<option value="batch">Review scans together and save approved episodes automatically</option>')+'<option value="mismatch">Review separately when the count differs or is unknown</option><option value="always">Review each disc separately</option></select></label>'+
  (exact?'<label class="check"><input type="checkbox" name="reviewAll" checked> Review filenames even for exact catalog matches</label>':'')+'</div>'+
  '<div id="countHint" class="hint" aria-live="polite"></div><div class="actions">'+btn('search','Back')+'<button class="primary">Choose drives</button></div></section>'+
  '<section id="chooseDrives" hidden><h2>Choose the drives</h2><p class="sub">Leave a bay unchecked to keep it free. Load discs when prompted.</p><div class="buttons bay-picks">'+
@@ -219,7 +220,7 @@ function getSetup(form){
  const fields=new FormData(form);
  return {titleReview:fields.get("titleReview"),reviewAll:pack.provider!=="disc"||fields.has("reviewAll"),key:packKey,title:pack.title,year:pack.year,total:details.total,seasonCount:details.seasonCount,media:details.media,
   selection:fields.getAll('selection'),drives:fields.getAll('drives'),
-  seasons:$$('.season').map(row=>Object.fromEntries([...row.querySelectorAll('input')].map(i=>[i.name,i.value.trim()===''?null:(i.name==='totals'||i.name==='per'&&i.value.includes(','))?i.value.split(',').map(Number):Number(i.value)]))).filter(x=>x.count>0).sort((a,b)=>a.s-b.s||a.disc-b.disc)};
+  seasons:$$('.season').map(row=>Object.fromEntries([...row.querySelectorAll('input')].map(i=>[i.name,i.disabled||i.value.trim()===''?null:(i.name==='totals'||i.name==='per'&&i.value.includes(','))?i.value.split(',').map(Number):Number(i.value)]))).filter(x=>x.count>0).sort((a,b)=>a.s-b.s||a.disc-b.disc)};
 }
 function orderFor(x){
  if(pack.provider==='disc')return pack.discs.filter(d=>x.selection.includes(d.s+'.'+d.d));
@@ -272,7 +273,13 @@ function firstAssignments(request,order){
  return assignments;
 }
 function updateCounts(){
+ const batch=$('[name=titleReview]').value==='batch';
+ if($('#per-help'))$('#per-help').hidden=batch;
+ if($('.advisor'))$('.advisor').hidden=batch;
+ if($('#batch-help'))$('#batch-help').hidden=!batch;
  for(const el of $$('.season')){
+  const per=el.querySelector('[name=per]');
+  per.disabled=batch;per.closest('label').hidden=batch;
   const s=Number(el.querySelector('[name=s]').value),through=Number(el.querySelector('[name=through]').value);
   const totals=el.querySelector('.season-totals');
   totals.hidden=through<=s;
@@ -444,7 +451,7 @@ function nextAction(){
  const gap=active.discs.find(d=>d.state==='partial');
  const scan=active.discs.find(d=>d.state==='selecting'&&!d.selected_titles),primary=scan||problem||ready||gap;
  return '<section class="box next-action"><div><h2>Next action</h2>'+
-  (primary?'<p>'+h(badge(primary.drive)+' · '+discName(primary)+(scan?' · choose titles before ripping':problem?' needs attention':ready?' is ready to review':' has missing titles'))+'</p>'+btn('select',scan?'Choose titles':problem?'Resolve problem':ready?'Review episodes':'Review gap','primary','data-disc="'+primary.id+'"'):'<p>'+(load?'Ready for the next disc.':'No action needed.')+'</p>')+
+  (primary?'<p>'+h(badge(primary.drive)+' · '+discName(primary)+(scan?' · choose titles before ripping':problem?' needs attention':ready?' is ready to review':' has missing titles'))+'</p>'+btn(scan&&active.title_review==='batch'?'reviewScans':'select',scan&&active.title_review==='batch'?'Review scans ('+readyScans().length+')':scan?'Choose titles':problem?'Resolve problem':ready?'Review episodes':'Review gap','primary','data-disc="'+primary.id+'"'):'<p>'+(load?'Ready for the next disc.':'No action needed.')+'</p>')+
   (load&&!active.loading?'<p class="next-load">Load next: <b>'+h(badge(load.drive)+' · '+discName(load))+'</b></p>'+btn('guideTrays','Open '+h(badge(load.drive)),primary?'small':'primary'):'')+'</div>'+btn('sound',soundOn?'Sound on':'Sound off','quiet small')+'</section>';
 }
 function titleGroup(f){
@@ -502,6 +509,89 @@ function updateNumberPreview(){
  const first=plan[0].start,last=plan.at(-1).end;
  if(current()?.sizes){output.textContent='Proposed sequence · S'+pad(plan[0].season)+'E'+pad(first)+' → S'+pad(plan.at(-1).season)+'E'+pad(last);return;}
  output.textContent='First selected episode → E'+pad(first)+(last>first?' · Last → E'+pad(last):'')+'. Extras and unchecked files are skipped.';
+}
+function readyScans(){
+ return active.discs.filter(d=>d.state==='selecting'&&!d.selected_titles).sort((a,b)=>a.s-b.s||a.d-b.d);
+}
+function scanHints(d){
+ const times=d.files.filter(f=>!f.possible_play_all).map(f=>f.sec).sort((a,b)=>a-b);
+ const typical=times[Math.floor((times.length-1)/2)];
+ const repeated=grouped(d);
+ return d.files.map(f=>{
+  if(f.possible_play_all)return 'Possible Play All';
+  if(repeated&&titleGroup(f))return 'Choose a version';
+  if(times.length>=3&&f.sec<typical*.55)return 'Possible extra';
+  if(times.length>=3&&f.sec>typical*1.6)return 'Check long title';
+  return '';
+ });
+}
+function scanFirst(d,ends){
+ if(!d.first_unknown)return d.first;
+ const prev=active.discs.find(x=>x.s===d.s&&x.d===d.d-1);
+ if(!prev)return null;
+ if(ends.has(prev.id))return ends.get(prev.id);
+ if(prev.state==='verified'){
+  const last=Math.max(0,...prev.files.filter(f=>!f.skip&&f.a).map(f=>(d.sizes||[]).slice(0,f.s-d.s).reduce((x,y)=>x+y,0)+f.b));
+  return last?last+1:null;
+ }
+ return ['selecting','ripping','verifying','publishing'].includes(prev.state)?prev.approved_next:null;
+}
+function scanPoint(d,n){
+ if(!n)return null;
+ if(d.sizes)return groupPoint(d,n);
+ const guide=active.guide?.[d.s];
+ return n<=9999&&(!guide||!Object.keys(guide).length||n in guide)?{s:d.s,a:n}:null;
+}
+function scanSection(d){
+ const hints=scanHints(d);
+ const groups=grouped(d)?['1','2'].map(g=>btn('scanPick','Group '+g,'small','data-group="'+g+'"')).join(''):'';
+ return '<section class="scan-disc" data-disc="'+d.id+'"><h3>'+h(discName(d)+' · '+badge(d.drive))+'</h3>'+
+  '<div class="actions">'+groups+btn('scanPick','All','small','data-group="all"')+btn('scanPick','None','small','data-group="none"')+
+  '<strong class="scan-count"></strong></div>'+
+  d.files.map((f,i)=>'<label class="scan-row"><input type="checkbox" class="scan-check" '+(hints[i]?'':'checked')+'>'+
+  '<b>'+h(f.name)+'<small>'+h(hints[i])+'</small></b><span>'+duration(f.sec)+'</span><span>'+sizeLabel(f)+'</span><strong></strong></label>').join('')+'</section>';
+}
+function reviewScans(){
+ const discs=readyScans();
+ if(!discs.length)throw Error('No scans are waiting.');
+ const pending=active.discs.filter(d=>['checking','confirming'].includes(d.state)).length;
+ showDialog('Review scanned titles','<div id="scan-review"><p>'+discs.length+' ready'+(pending?' · '+pending+' still being checked. Close and reopen to include them.':'.')+
+  ' Check the DVD order. Each checked title becomes one episode. Unchecked titles stay on the disc. A disc with no selections stays waiting.</p>'+
+  discs.map(scanSection).join('')+'<div class="scan-footer"><p id="scan-summary" aria-live="polite"></p>'+
+  btn('commitScans','Rip and save','primary')+btn('close','Back')+'</div></div>');
+ updateScans();
+}
+function updateScans(){
+ const ends=new Map(),requests=[];
+ let total=0,error='';
+ for(const d of readyScans()){
+  const section=$('#scan-review [data-disc="'+d.id+'"]'),choices=[];
+  let next=scanFirst(d,ends);
+  section.querySelectorAll('.scan-row').forEach((row,i)=>{
+   const label=row.querySelector('strong');
+   label.title='';
+   if(!row.querySelector('input').checked){label.textContent='Skipped';return;}
+   total++;
+   const point=scanPoint(d,next);
+   if(!point){
+    label.textContent=next?'Outside guide':'Waiting';
+    error=error||(next?'Check the season limit or deselect extra titles.':'Select or finish the preceding disc first.');
+    return;
+   }
+   next++;
+   choices.push({index:d.files[i].index,...point});
+   label.textContent=number(point);
+   label.title=active.guide?.[point.s]?.[point.a]||'';
+  });
+  section.querySelector('.scan-count').textContent=section.querySelectorAll('input:checked').length+' of '+d.files.length+' selected';
+  if(choices.length){
+   ends.set(d.id,next);
+   requests.push({disc:d.id,job:d.job,choices});
+  }
+ }
+ $('#scan-summary').textContent=error||(!total?'Select titles to rip.':total+' episode'+(total===1?'':'s')+' on '+requests.length+' disc'+(requests.length===1?'':'s')+'. Save automatically after verification.');
+ $('[data-action="commitScans"]').disabled=!!error||!total;
+ return error?[]:requests;
 }
 function scanList(d){
  if(d.selected_titles)return '<p class="message review">Selection received. Waiting for MakeMKV…</p>';
@@ -651,7 +741,13 @@ function detail(){
  const review=d.state==='review'||renaming,blocked=d.state==='blocked';
  const list=d.files||[],included=list.filter(f=>!f.skip);
  let content='';
- if(d.state==='selecting')content=scanList(d);
+ if(d.state==='selecting'){
+  content=scanList(d);
+  if(active.title_review==='batch'&&!d.selected_titles){
+   content='<div class="actions">'+btn('reviewScans','Review all ready discs','primary')+'</div>'+
+    '<details class="separate-scan"><summary>Rip this disc separately and name files later</summary>'+content+'</details>';
+  }
+ }
  else if(d.repair&&['blocked','insert'].includes(d.state)){
   content='<p class="message">'+h(d.state==='blocked'?problemSummary(d):'Load '+discName(d)+' in '+badge(d.drive)+'. Only missing titles will be recovered.')+'</p>'+
    btn('retry','Retry missing titles · choose bay','primary')+btn('openRaw','Open RAW file list','quiet');
@@ -843,6 +939,8 @@ document.addEventListener('submit',event=>{
  if(event.target.id==='tray')task(async()=>{const value=$('#tray input').value;modal.close();view(await api('simulate',{disc:selected,label:value}),selected);});
 });
 document.addEventListener('change',e=>{
+ if(e.target.matches('[name=titleReview]')){updateCounts();return;}
+ if(e.target.matches('.scan-check')){updateScans();return;}
  if(e.target.matches('.first-season')){dirty=true;updateNumberPreview();return;}
  if(e.target.matches('.row-season')){
   const row=e.target.closest('.trackrow'),s=Number(e.target.value);
@@ -939,6 +1037,18 @@ document.addEventListener('click',event=>{
     box.checked=target.dataset.group==='all'||titleGroup(disc.files[Number(box.dataset.i)])===target.dataset.group;
    }
    dirty=true;updatePicks();if(disc.state==='review')changes(false);break;}
+  case 'reviewScans':if(!dirty||confirm('Discard individual edits and review all ready scans?'))reviewScans();break;
+  case 'scanPick':{
+   const section=target.closest('.scan-disc'),d=active.discs.find(x=>x.id===Number(section.dataset.disc));
+   section.querySelectorAll('input').forEach((box,i)=>{
+    box.checked=target.dataset.group==='all'||titleGroup(d.files[i])===target.dataset.group;
+   });
+   updateScans();break;}
+  case 'commitScans':{
+   const scans=updateScans();
+   if(!scans.length)throw Error('Check the title selections.');
+   const result=await api('approve_scans',{id,scans});
+   modal.close();view(result);break;}
   case 'copySelected':{
    const indices=$$('.save-file:checked').map(box=>disc.files[Number(box.dataset.i)].index);
    view(await api('select_titles',{id,disc:selected,job:disc.job,indices}),selected);break;}

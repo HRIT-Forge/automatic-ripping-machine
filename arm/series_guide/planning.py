@@ -189,7 +189,7 @@ def make_session(options, pack, available, bd_drives=None):
     if not capable and any(disc_media(d, media) == "bd" for d in discs):
         raise ValueError("Select an available Blu-ray drive for the Blu-ray discs.")
     selection = options.get("titleReview", "mismatch")
-    if selection not in ("mismatch", "always"):
+    if selection not in ("mismatch", "always", "batch") or (selection == "batch" and provider == "disc"):
         raise ValueError("Choose when to review scanned titles.")
     state = dict(title=title, year=year, folder=series_name(title, year), provider=provider,
                  edition=pack.get("edition") or "Disc order", url=pack.get("url", ""),
@@ -218,6 +218,46 @@ def assign(state):
             free.remove(drive)
     if all(d["state"] in {"verified", "partial"} for d in state["discs"]):
         state["active"] = False
+
+
+def scan_start(state, disc):
+    """Use the preceding physical slot even when drives finish out of order."""
+    if not disc.get("first_unknown"):
+        return disc["first"]
+    previous = next((d for d in state["discs"] if d["s"] == disc["s"] and d["d"] == disc["d"]-1), None)
+    if previous:
+        if previous["state"] == "verified":
+            ends = [sum(disc.get("sizes", [])[:f["s"]-disc["s"]]) + f["b"] for f in previous["files"]
+                    if not f.get("skip") and f.get("a")]
+            if ends:
+                return max(ends)+1
+        elif previous["state"] in {"selecting", "ripping", "verifying", "publishing"}:
+            return previous.get("approved_next")
+    return None
+
+
+def approve_scan(state, disc, choices):
+    """Check the exact preview against the current scan before releasing its worker."""
+    if not isinstance(choices, list) or not choices or not all(isinstance(c, dict) for c in choices):
+        raise ValueError("Select at least one episode.")
+    indices = [c["index"] for c in choices]
+    files = [f for f in disc["files"] if f["index"] in indices]
+    first = scan_start(state, disc)
+    if (not first or len(files) != len(indices) or any(type(i) is not int for i in indices)
+            or indices != [f["index"] for f in files]):
+        raise ValueError("Check the preceding disc and selected titles. Refresh the scan list.")
+    for i, (row, choice) in enumerate(zip(files, choices)):
+        slot = position(disc, first+i)
+        if not slot or slot != (integer(choice["s"], 0, 999), integer(choice["a"])):
+            raise ValueError("Episode order changed. Review the scans again.")
+        s, a = slot
+        guide = state["guide"].get(str(s), {})
+        if not disc.get("sizes") and guide and str(a) not in guide:
+            raise ValueError("Episode outside the guide. Review this disc separately.")
+        row.update(s=s, a=a, b=a, title=episode_title(state, s, a), unresolved=False)
+    _, episodes = naming(state, disc, files)
+    disc.update(selected_titles=indices, approved_next=first+len(files), episode_count=len(files))
+    return episodes
 
 
 def episode_title(session, season, episode):
