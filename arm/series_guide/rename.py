@@ -14,7 +14,7 @@ def _moves(store, state, disc, changes, final):
     files = planning.edit(state, disc, changes)
     targets, episodes = planning.naming(state, disc, files)
     store.check_overlap(state, disc, episodes)
-    moves = {}
+    moves, owned = {}, set()
     for i, (old, row, target) in enumerate(zip(disc["files"], files, targets)):
         if bool(old.get("skip")) != bool(row.get("skip")):
             raise ValueError("Only saved files can be renamed. Keep exclusions unchanged.")
@@ -34,6 +34,7 @@ def _moves(store, state, disc, changes, final):
         dest = Path(target)
         dst = _directory(final, *dest.parts[:-1]) / dest.name
         row.update(target=target, output_stamp=stamp)
+        owned.add(src)
         if src != dst:
             moves[src] = dst
     if not moves:
@@ -42,7 +43,8 @@ def _moves(store, state, disc, changes, final):
         if dst not in moves and os.path.lexists(dst):
             raise ValueError(f"Destination already exists: {dst.name}")
     disc.update(files=files, renamed=True, exact=False)
-    _check_episode_collisions(state, disc, final, set(moves))
+    # Unchanged verified files belong to this disc too. Only stage actual moves.
+    _check_episode_collisions(state, disc, final, owned)
     return moves
 
 

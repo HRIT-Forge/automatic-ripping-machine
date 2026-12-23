@@ -685,6 +685,20 @@ class DirectMKV(unittest.TestCase):
         self.assertFalse(state["active"])
         self.assertEqual(state["discs"][1]["state"], "partial")
 
+        # Adjust one assignment on a partial disc. Keep the other MKV untouched.
+        four = self.final / "Show-S01E04.mkv"
+        unchanged = direct_mkv._stamp(two)
+        change_one = [dict(swapped[0], a=4, b=4), swapped[1]]
+        foreign = self.final / "Other-S01E03-E04.mkv"
+        foreign.write_bytes(b"unrelated")
+        with self.assertRaisesRegex(ValueError, "overlaps"):
+            rename(store, token, config, change_one, [three.name, two.name])
+        foreign.unlink()
+        rename(store, token, config, change_one, [three.name, two.name])
+        self.assertEqual(direct_mkv._stamp(two), unchanged)
+        self.assertEqual(four.read_bytes(), b"first episode")
+        self.assertFalse(three.exists())
+
     def test_partial_series_save_pins_names_and_retries_without_duplicates(self):
         from arm.series_guide import planning, worker
         from arm.series_guide.store import Store
