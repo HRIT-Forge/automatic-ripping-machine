@@ -580,10 +580,10 @@ function detail(){
  if(d.state==='selecting')content=scanList(d);
  else if(blocked)content='<p class="message blocked">'+h(problemSummary(d))+'</p><div class="recovery-actions">'+
   btn('recheck','Recheck saved files','primary')+btn('retryMissing','Re-rip missing / failed · keep partials')+
-  btn('retry','Re-rip disc · keep partials')+btn('acceptPartial','Skip missing / failed files · review the rest')+btn('openRaw','Open RAW file list','quiet')+'</div>';
+  btn('retry','Rescan disc · choose titles again')+btn('acceptPartial','Skip missing / failed files · review the rest')+btn('openRaw','Open RAW file list','quiet')+'</div>';
  else if(d.state==='insert'&&d.attempts?.length){
   const previous=d.attempts[d.attempts.length-1];
-  content='<p class="message blocked">Previous attempt: '+h(problemSummary(previous))+'</p><p class="review-hint">Re-rip pending in '+h(badge(d.drive))+'. Load the disc there, or choose another empty bay below. Previous RAW files are kept.</p><div class="recovery-actions">'+btn('retryMissing','Re-rip missing / failed · choose bay','primary')+btn('retry','Re-rip disc · choose bay')+btn('acceptPartial','Skip missing / failed files · review the rest')+'</div>';
+  content='<p class="message blocked">Previous attempt: '+h(problemSummary(previous))+'</p><p class="review-hint">Re-rip pending in '+h(badge(d.drive))+'. Load the disc there, or choose another empty bay below. Previous RAW files are kept.</p><div class="recovery-actions">'+btn('retryMissing','Re-rip missing / failed · choose bay','primary')+btn('retry','Rescan disc · choose bay')+btn('acceptPartial','Skip missing / failed files · review the rest')+'</div>';
  }
  else if(done&&!renaming)content='<p class="message '+(d.state==='partial'?'review':'verified')+'">'+included.length+' files saved'+(d.state==='partial'?' · some episodes are still missing.':'.')+'</p><ul class="episode-summary">'+included.map(f=>'<li>'+h(number(f)+(f.title?' · '+f.title:''))+'</li>').join('')+'</ul>'+btn('editNames','Rename MKV files');
  else if(d.state==='confirming')content='<p class="message review">Confirm the printed disc label in '+h(badge(d.drive))+'.</p>'+btn('confirmLoad','Confirm disc','primary');
@@ -597,6 +597,8 @@ function detail(){
    (list.some(f=>f.suggestion)?'<p class="review-hint">Suggestions use the preceding disc and aired episode guide. DVD order may differ.</p>':'');
   const manual=review&&!renaming;
   const unchecked=manual&&!d.saved_names&&d.episode_count&&included.length>d.episode_count;
+  const reused=included.filter(f=>f.reused_from).length;
+  if(manual&&reused)content+='<p class="review-hint">Reused '+reused+' of '+included.length+' verified files from earlier RAW folders.</p>';
   if(manual)content+=pickControls(d,false);
   content+=list.map((f,i)=>{
    if(renaming&&f.skip)return '<p class="sub">Excluded · '+h(f.name)+'</p>';
@@ -869,6 +871,7 @@ document.addEventListener('click',event=>{
    const noScan=action==='retryMissing'&&!(disc.files?.length||(disc.state==='insert'&&disc.attempts?.at(-1)?.files?.length));
    const mode=action==='retryMissing'&&!noScan?'missing':'all';
    showDialog('Choose a bay for the re-rip','<p>'+h(discName(disc))+' · Previous RAW files are kept.</p>'+
+    '<p>ARM checks earlier RAW folders for this disc and only rips selected titles that still need a valid file.</p>'+
     (mode==='missing'?'<p>Any previous title selection is kept. If you never chose titles, an unknown or mismatched episode count will pause copying for review.</p>':'')+
     (noScan?'<p>No title scan was saved, so missing titles cannot be identified. Re-rip the disc to scan it again. Previous RAW files are kept.</p>':'')+
     (options?'<label>Re-rip bay<select id="retryBay">'+options+'</select></label><p>Use an empty bay. Any disc waiting for that bay goes back into the queue.</p>'+btn('confirmRetry',noScan?'Open selected bay · re-rip disc':'Open selected bay','primary','data-mode="'+mode+'"'):'<p>No compatible bays are available. Wait for a bay to finish.</p>'));break;}

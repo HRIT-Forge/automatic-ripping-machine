@@ -248,7 +248,7 @@ class Store:
             for other in state["discs"]:
                 if other is not disc and other["drive"] == path and other["state"] == "insert":
                     other.update(state="queued", drive=None)
-            disc["retry_source"] = (dict(raw=previous["raw"], files=previous["files"],
+            disc["retry_source"] = (dict(raw=previous["raw"], files=previous["files"], label=previous.get("label"),
                                          selection_confirmed=previous.get("selection_confirmed", False),
                                          excluded_indices=previous.get("excluded_indices", []))
                                     if mode == "missing" and not previous.get("awaiting_selection") else None)

@@ -117,7 +117,7 @@ def preflight(job, raw, mode):
     if choose:
         files = _wait_for_titles(store, token, ctx.get("selection_timeout", 1800))
         ctx["selected_indices"] = [f["index"] for f in files]
-    if prior:
+    if prior or disc.get("attempts"):
         from .recovery import reuse_verified
         needed = reuse_verified(disc, files, raw, {"RAW_PATH": job.config.RAW_PATH}, scan=scan)
         ctx["selected_indices"] = needed

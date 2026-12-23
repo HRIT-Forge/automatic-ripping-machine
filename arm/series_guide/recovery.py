@@ -3,6 +3,7 @@ from pathlib import Path
 from copy import deepcopy
 import os
 import stat
+import subprocess
 
 from . import worker
 
@@ -24,6 +25,10 @@ def recheck(store, token, config, accept_partial=False):
         raw = disc["raw"]
         disc.update(state="ripping", exact=False, owner=worker.process_identity())
     try:
+        if disc.get("attempts") and not disc.get("awaiting_selection"):
+            reuse_verified(disc, disc["files"], raw, config, recheck=True)
+            with store.owned(token, {"ripping"}) as (_, row):
+                row["files"] = disc["files"]
         worker.verify(store, token, raw, config, accept_partial)
     except Exception as error:
         try:
@@ -49,36 +54,104 @@ def raw_listing(store, token, config):
     return dict(path=str(raw), files=rows)
 
 
-def reuse_verified(disc, files, raw, config, *, scan=None):
-    """A fresh scan must agree before a missing-only retry can reuse an output."""
+def _matches(prev, row, same_label):
+    """Match a title on this disc independently of skipped compilations or other groups."""
+    if prev.get("skip") or not prev.get("sec") or not row.get("sec"):
+        return False
+    if prev.get("src") and row.get("src") and prev["src"] != row["src"]:
+        return False
+    same_source = bool(prev.get("src") and prev["src"] == row.get("src"))
+    if abs(prev["sec"] - row["sec"]) > 1:
+        # An unreadable probe can give a placeholder name and a bad runtime.
+        # Only the exact new filename may be probed against the corrected runtime.
+        return bool(same_label and same_source and prev.get("check_error") and not prev.get("stamp"))
+    before, after = prev.get("expected_bytes"), row.get("expected_bytes")
+    if before and after and before != after:
+        return (same_label and same_source and prev["name"] == row["name"]
+                and abs(before - after) <= before * .01)
+    return True
+
+
+def _candidate(attempt, row, label, root):
     from arm.ripper import direct_mkv
-    prior = disc.get("retry_source")
-    if not prior:
+    if not attempt.get("raw") or (attempt.get("label") and label and attempt["label"] != label):
         return None
-    old = {f["index"]: f for f in prior["files"] if not f.get("skip")}
-    # Validate the entire retry scan, including rows unchecked during this review.
-    current = {f["index"]: f for f in (files if scan is None else scan)}
-    if set(old) != set(current) or any(abs(old[i]["sec"]-current[i]["sec"]) > 1 for i in old):
-        raise ValueError("The new scan differs from the previous attempt. Use a full re-rip; partials are preserved.")
-    source = Path(prior["raw"])
-    if source.is_symlink() or source.resolve().parent != Path(config["RAW_PATH"]).resolve():
-        raise ValueError("Previous RAW folder changed. Use a full re-rip.")
-    needed = []
-    for f in files:
-        i = f["index"]
-        prev = old[i]
-        if not prev.get("duration") or not prev.get("stamp"):
-            needed.append(i)
-            continue
-        if (prev.get("src") and f.get("src") and prev["src"] != f["src"]
-                or prev.get("expected_bytes") and f.get("expected_bytes")
-                and prev["expected_bytes"] != f["expected_bytes"]):
-            raise ValueError("Title signature changed. Use a full re-rip; partials are preserved.")
-        src = source / prev["name"]
-        if Path(prev["name"]).name != prev["name"] or list(direct_mkv._stamp(src)) != prev["stamp"]:
+    source = Path(attempt["raw"])
+    if source.is_symlink() or source.resolve().parent != root or not source.is_dir():
+        return None
+    matches = [f for f in attempt.get("files") or [] if f["index"] == row["index"]]
+    same_label = bool(label and label == attempt.get("label"))
+    if len(matches) != 1 or not _matches(matches[0], row, same_label):
+        return None
+    prev = matches[0]
+    recorded = prev.get("stamp")
+    if not recorded and not same_label:
+        return None
+    name = prev["name"] if recorded else row["name"]
+    if Path(name).name != name or not name.lower().endswith(".mkv"):
+        return None
+    if not recorded and prev["name"] == name and not (source / name).exists():
+        present = {p.name for p in source.iterdir() if p.suffix.lower() == ".mkv"}
+        matched = worker.match_output_names(attempt["files"], present)
+        if name not in matched:
+            return None
+        name = matched[name]
+    src = source / name
+    try:
+        stamp = direct_mkv._stamp(src)
+        if recorded and list(stamp) != recorded:
             raise ValueError("A previous output changed. Recheck the original RAW files.")
-        worker.check_video(src, prev["sec"])
-        dst = Path(raw) / f["name"]
-        os.link(src, dst)  # Exclusive creation on the same RAW volume; never overwrite.
-        f["reused_from"] = str(src)
+        try:
+            worker.check_video(src, row["sec"])
+        except ValueError:
+            return None
+        if direct_mkv._stamp(src) == stamp:
+            return src
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return None
+
+
+def reuse_verified(disc, files, raw, config, *, scan=None, recheck=False):
+    """Look through this disc's attempts newest first. Only link validated selections."""
+    prior = disc.get("retry_source")
+    history = list(reversed(disc.get("attempts", [])))
+    if prior and not recheck:
+        # A missing-only retry must still detect a different disc, including
+        # changes to verified titles outside the user's new selection.
+        old = {f["index"]: f for f in prior["files"] if not f.get("skip")}
+        current = {f["index"]: f for f in (files if scan is None else scan)}
+        for row in disc.get("skipped_titles", []):
+            i = row["index"]
+            if (not row.get("manual_skip") and i in old and i not in current
+                    and abs(old[i]["sec"] - row["sec"]) <= 1):
+                del old[i]
+        same_label = bool(disc.get("label") and prior.get("label") == disc["label"])
+        if set(old) != set(current) or any(not _matches(old[i], current[i], same_label) for i in old):
+            raise ValueError("The new scan differs from the previous attempt. Choose Rescan disc. RAW files are preserved.")
+        if not history or history[0].get("raw") != prior.get("raw"):
+            history.insert(0, prior)
+    root = Path(config["RAW_PATH"]).resolve()
+    target = Path(raw)
+    if target.is_symlink() or target.resolve().parent != root:
+        raise ValueError("Unexpected RAW directory.")
+    present = {p.name for p in target.iterdir() if p.suffix.lower() == ".mkv"} if recheck else set()
+    existing = worker.match_output_names(files, present) if present else {}
+    needed = []
+    for row in files:
+        name = row["name"]
+        if row.get("skip") or name in existing:
+            continue
+        if Path(name).name != name or not name.lower().endswith(".mkv"):
+            raise ValueError("Invalid scanned filename.")
+        for attempt in history:
+            if recheck and attempt.get("raw") == str(target):
+                continue
+            src = _candidate(attempt, row, disc.get("label"), root)
+            if src:
+                os.link(src, target / name)
+                row["reused_from"] = str(src)
+                break
+        else:
+            needed.append(row["index"])
     return needed

@@ -305,9 +305,11 @@ class DirectMKV(unittest.TestCase):
         self.assertTrue(disc["selection_confirmed"])
         store.blocked(token, "interrupted")
         token = retry(3)
-        with patch.object(worker.time, "sleep", side_effect=AssertionError("already confirmed")):
+        (self.raw.parent / "another").mkdir()
+        with patch.object(worker, "check_video"), \
+                patch.object(worker.time, "sleep", side_effect=AssertionError("already confirmed")):
             worker.preflight(self.job, self.raw.parent / "another", "auto")
-        self.assertEqual(self.job._series["selected_indices"], list(range(8)))
+        self.assertEqual(self.job._series["selected_indices"], list(range(1, 8)))
 
     def test_choose_interleaved_titles_before_copying(self):
         from arm.series_guide import planning, worker
@@ -510,6 +512,54 @@ class DirectMKV(unittest.TestCase):
         rows[1]["sec"] = 1800
         with self.assertRaisesRegex(ValueError, "scan differs"):
             recovery.reuse_verified(disc, rows, new, config)
+
+    def test_legacy_group_recovery_uses_fresh_runtime_and_searches_past_empty_attempt(self):
+        from arm.series_guide import recovery, worker
+        store, token, config = self.series_name_verification()
+        old = self.raw.parent / "old"
+        old.mkdir()
+        empty = self.raw.parent / "empty"
+        empty.mkdir()
+        rows = [dict(index=i, name=f"{chr(66+i)}1_t{i:02}.mkv", src=str(i+1), sec=sec,
+                     expected_bytes=992647168) for i, sec in enumerate(
+                         [1467, 1475, 1444, 1472, 1373, 1431, 1469, 1474], 1)]
+        legacy = [dict(index=0, name="B10_t00.mkv", sec=11605)]
+        for row in rows:
+            path = old / row["name"]
+            path.write_bytes(b"video")
+            if row["index"] == 5:
+                legacy.append(dict(row, name="title_t05.mkv", sec=1304, expected_bytes=849618944,
+                                   check_error="Incomplete or unreadable"))
+            else:
+                legacy.append(dict(row, expected_bytes=992626688, duration=row["sec"],
+                                   stamp=list(direct_mkv._stamp(path))))
+        other = [dict(r, index=r["index"]+8, name="other"+r["name"]) for r in rows]
+        prior = dict(raw=str(old), label="Show_S1D1", files=legacy+other)
+        disc = dict(label=prior["label"], retry_source=prior, skipped_titles=[legacy[0]])
+        retry = self.raw.parent / "retry"
+        retry.mkdir()
+
+        def probe(path, sec):
+            if path.name == "G1_t05.mkv":
+                self.assertEqual(sec, 1373)
+                raise ValueError("Unreadable")
+            return sec
+
+        with patch.object(worker, "check_video", side_effect=probe):
+            self.assertEqual(recovery.reuse_verified(disc, rows, retry, config, scan=rows+other), [5])
+        self.assertEqual(len(list(retry.iterdir())), 7)
+        self.assertFalse((retry / "G1_t05.mkv").exists())
+        self.first.rename(self.root / "unused.mkv")
+        with store.owned(token, {"ripping"}) as (_, current):
+            current.update(state="blocked", files=rows, selection_confirmed=True,
+                           attempts=[prior, dict(prior, raw=str(empty))])
+        with patch.object(worker, "check_video", side_effect=lambda path, sec: sec), \
+                patch.object(worker, "process_identity", return_value=[1, 1]):
+            recovery.recheck(store, token, config)
+        result = store.view()[0]["discs"][0]
+        self.assertEqual(result["state"], "review")
+        self.assertEqual(len(list(self.raw.iterdir())), 8)
+        self.assertTrue(all((old / r["name"]).samefile(self.raw / r["name"]) for r in rows))
 
     def test_missing_retry_refuses_changed_previous_file(self):
         from arm.series_guide import recovery
