@@ -22,8 +22,19 @@ function assign(x){
  if(x.discs.every(d=>d.state==='verified'))x.active=false;
 }
 function rows(x,d){
- return Array.from({length:d.n},(_,i)=>({name:'title_t'+pad(i)+'.mkv',sec:2580+((d.d*11+i*41)%138),
+ const files=Array.from({length:d.n},(_,i)=>({name:'title_t'+pad(i)+'.mkv',sec:2580+((d.d*11+i*41)%138),
  index:i,s:d.s,a:d.first+i,b:d.first+i,title:x.guide?.[d.s]?.[d.first+i]||'Track '+pad(i+1)}));
+ if(d.sizes)for(const file of files){
+  let n=file.a;
+  for(const size of d.sizes){
+   if(n<=size)break;
+   n-=size;file.s++;
+  }
+  file.unresolved=d.first_unknown||file.s>d.through;
+  if(file.unresolved)file.s=d.s;
+  file.a=file.b=file.unresolved?0:n;
+ }
+ return files;
 }
 let history,active,q,initialPlan,job=304;
 function reset(){
@@ -94,7 +105,8 @@ window.armSeriesDemo=async(op,p)=>{
    let first=row.start;
    for(let i=0;i<row.count;i++){
     const count=Array.isArray(row.per)?row.per[i]:row.per;
-    discs.push({...newDisc(discs.length+1,row.s,row.disc+i,first,count||4),episode_count:count});
+    discs.push({...newDisc(discs.length+1,row.s,row.disc+i,first,count||4),episode_count:count,
+     ...(row.through>row.s?{through:row.through,sizes:row.totals,first_unknown:!count&&i>0}:{})});
     first+=count||4;
    }
   }
@@ -156,7 +168,7 @@ window.armSeriesDemo=async(op,p)=>{
   if(!target)throw Error('That disc is outside this session. Check your selected discs.');
   if(target!==d){
    if(!['queued','insert','confirming'].includes(target.state))throw Error('That disc is already being processed or saved. Check the bay.');
-   for(const key of ['s','d','name','first','tracks','n']) [d[key],target[key]]=[target[key],d[key]];
+   for(const key of ['s','d','name','first','tracks','n','first_unknown','episode_count','through','sizes']) [d[key],target[key]]=[target[key],d[key]];
    if(target.state==='confirming')target.evidence='The requested disc changed. Check the printed disc.';
   }
   Object.assign(d,{source:'user',needs_confirmation:false,evidence:'You confirmed the disc'});

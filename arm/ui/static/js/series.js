@@ -19,7 +19,7 @@ const drive = path => {
  return (badge(path)===deviceId(path)?deviceId(path):badge(path)+' ('+deviceId(path)+')')+(tail?' · '+tail:'');
 };
 const duration = n => n ? Math.floor(Math.round(n)/60)+':'+pad(Math.round(n)%60) : '—';
-const discName = d => 'Season '+d.s+' · Disc '+d.d;
+const discName = d => (d.through?'Seasons '+d.s+'–'+d.through:'Season '+d.s)+' · Disc '+d.d;
 const status = {insert:'Insert disc',confirming:'Confirm disc',replacing:'Ejecting disc',checking:'Checking',selecting:'Select titles',ripping:'Ripping',verifying:'Verifying',publishing:'Saving',review:'Review',blocked:'Check disc',verified:'Complete',partial:'Saved with gaps',queued:'Queued',idle:'Available'};
 const tag = state => '<span class="tag '+state+'">'+({verified:'✓ ',blocked:'! ',review:'? ',partial:'! '}[state]||'')+status[state]+'</span>';
 const btn = (action,label,cls='',attr='') => '<button type="button" class="'+cls+'" data-action="'+action+'" '+attr+'>'+label+'</button>';
@@ -164,6 +164,7 @@ function advisorInput(){
 }
 function reviewAI(){
  if(!data.ai)return;
+ if($$('.season').some(row=>Number(row.querySelector('[name=through]').value)>Number(row.querySelector('[name=s]').value)))throw Error('Enter disc counts from the packaging for combined seasons.');
  disclosure=advisorInput();
  if(!disclosure.total||!disclosure.seasons.some(r=>!r.discs))throw Error('Enter the full disc count and leave at least one season count blank.');
  showDialog('Review the OpenAI request','<p>Only the following series details will be sent. Zero means unknown. API charges may apply.</p>'+
@@ -176,9 +177,10 @@ function showEstimate(){
   '</div>'+btn('applyAI','Fill blank counts','small');
 }
 function seasonFields(s=1,count=''){
- return '<div class="fields season">'+field('Season','s',s,0,999)+field('First disc','disc',1,1,999)+
+ return '<div class="fields season">'+field('Season','s',s,0,999)+optional('Through season','through','',1,999,'Same')+field('First disc','disc',1,1,999)+
  optional('Disc count','count',count,0,100,'Skip')+field('First episode','start',1,1)+
- '<label>Episodes per disc<input name="per" placeholder="8 or 8,8,6" maxlength="399"></label>'+btn('remove','×','small','aria-label="Remove season"')+'</div>';
+ '<label>Episodes per disc<input name="per" placeholder="8 or 8,8,6" maxlength="399"></label>'+btn('remove','×','small','aria-label="Remove season"')+
+ '<label class="season-totals" hidden>Episodes per season<input name="totals" maxlength="999" placeholder="Use guide or enter 24,6"><small></small></label></div>';
 }
 function configure(){
  page='setup';
@@ -190,7 +192,7 @@ function configure(){
  }else{
   const n=Number(details.seasonCount)||pack.layout?.length||seasons.length||1;
   const rows=Array.from({length:n},(_,i)=>seasonFields(seasons[i]??i+1,pack.layout?.[i]??(n===1&&+details.total<=100?details.total:''))).join('');
-  selection='<p class="sub">Enter how many discs to include in each season. Leave a count blank to skip it. Add a row to start partway through a season.</p>'+
+  selection='<p class="sub">Enter how many discs to include in each season. For discs labeled Seasons 7 and 8, enter 7 through 8 on one row and leave the Season 8 disc count blank. Numbering continues across the boundary. No AI or URL needed.</p>'+
   (pack.layout?'<p class="hint">Suggested layout for your 17 DVDs. Bays 1–8 cover seasons 1 and 2 and the first disc of season 3. Check the remaining counts against the packaging.</p>':'')+
   (seasons.length?'<p class="hint">Aired episodes · '+seasons.map(s=>'S'+pad(s)+' ('+Object.keys(pack.guide[s]).length+')').join(' · ')+'</p>':'')+
   (pack.episodeCounts?'<p class="hint">'+pack.episodeCounts.reduce((a,b)=>a+b,0)+' episodes · '+pack.episodeCounts.map((n,i)=>'S'+pad(i+1)+' ('+n+')').join(' · ')+'</p>':'')+
@@ -217,14 +219,29 @@ function getSetup(form){
  const fields=new FormData(form);
  return {titleReview:fields.get("titleReview"),reviewAll:pack.provider!=="disc"||fields.has("reviewAll"),key:packKey,title:pack.title,year:pack.year,total:details.total,seasonCount:details.seasonCount,media:details.media,
   selection:fields.getAll('selection'),drives:fields.getAll('drives'),
-  seasons:$$('.season').map(row=>Object.fromEntries([...row.querySelectorAll('input')].map(i=>[i.name,i.value.trim()===''?null:i.name==='per'&&i.value.includes(',')?i.value.split(',').map(Number):Number(i.value)]))).filter(x=>x.count>0).sort((a,b)=>a.s-b.s||a.disc-b.disc)};
+  seasons:$$('.season').map(row=>Object.fromEntries([...row.querySelectorAll('input')].map(i=>[i.name,i.value.trim()===''?null:(i.name==='totals'||i.name==='per'&&i.value.includes(','))?i.value.split(',').map(Number):Number(i.value)]))).filter(x=>x.count>0).sort((a,b)=>a.s-b.s||a.disc-b.disc)};
 }
 function orderFor(x){
  if(pack.provider==='disc')return pack.discs.filter(d=>x.selection.includes(d.s+'.'+d.d));
- return x.seasons.flatMap(r=>Array.from({length:Math.min(r.count,100)},(_,i)=>({s:r.s,d:r.disc+i})));
+ return x.seasons.flatMap(r=>Array.from({length:Math.min(r.count,100)},(_,i)=>({s:r.s,d:r.disc+i,through:r.through>r.s?r.through:null})));
+}
+function groupSizes(row){
+ if(row.totals)return row.totals;
+ return Array.from({length:Math.min(999,row.through-row.s+1)},(_,i)=>{
+  const guide=pack.guide?.[row.s+i]||{},n=Object.keys(guide).length;
+  return Array.from({length:n},(_,k)=>k+1).every(k=>k in guide)?n:0;
+ });
 }
 function checkOrder(x,order){
  for(const row of x.seasons){
+  if(row.through!=null&&row.through<row.s)return 'Through season must be at least the starting season.';
+  if(row.through>row.s){
+   const sizes=groupSizes(row);
+   if(sizes.length!==row.through-row.s+1||sizes.some(n=>!Number.isInteger(n)||n<1||n>9999))return 'Enter the episode totals for seasons '+row.s+'–'+row.through+' in order.';
+   const planned=Array.isArray(row.per)?row.per.reduce((a,b)=>a+b,0):(row.per||1)*row.count;
+   if(row.start>sizes[0]||row.start-1+planned>sizes.reduce((a,b)=>a+b,0))return 'Planned episodes exceed the combined season range.';
+   if(x.seasons.some(r=>r!==row&&r.s>=row.s&&r.s<=row.through))return 'Leave the disc counts blank for seasons already included in a combined row.';
+  }
   if(row.per==null)continue;
   const counts=[].concat(row.per);
   if((Array.isArray(row.per)&&counts.length!==row.count)||counts.some(n=>!Number.isInteger(n)||n<1||n>100))return 'Season '+row.s+' · Enter one episode count or '+row.count+' counts separated by commas (1–100).';
@@ -234,7 +251,7 @@ function checkOrder(x,order){
  if(n>300||order.some(d=>d.d>999))return 'Check the disc counts and starting disc numbers.';
  if(new Set(order.map(d=>d.s+'.'+d.d)).size!==n)return 'Two rows request the same season and disc. Adjust the first disc or count.';
  if(x.total&&n>+x.total)return 'The plan includes more discs than the full set.';
- if(x.seasonCount&&new Set(order.filter(d=>d.s).map(d=>d.s)).size>+x.seasonCount)return 'The plan includes more seasons than the set.';
+ if(x.seasonCount&&new Set(x.seasons.length?x.seasons.flatMap(r=>Array.from({length:(r.through||r.s)-r.s+1},(_,i)=>r.s+i)).filter(Boolean):order.filter(d=>d.s).map(d=>d.s)).size>+x.seasonCount)return 'The plan includes more seasons than the set.';
  return '';
 }
 function firstAssignments(request,order){
@@ -255,6 +272,14 @@ function firstAssignments(request,order){
  return assignments;
 }
 function updateCounts(){
+ for(const el of $$('.season')){
+  const s=Number(el.querySelector('[name=s]').value),through=Number(el.querySelector('[name=through]').value);
+  const totals=el.querySelector('.season-totals');
+  totals.hidden=through<=s;
+  if(totals.hidden)continue;
+  const sizes=groupSizes({s,through});
+  totals.querySelector('small').textContent=sizes.every(Boolean)?'Guide · '+sizes.join(' + ')+' episodes. Leave blank to use these counts.':'Enter one total per season, separated by commas.';
+ }
  const x=getSetup($('#setup')),order=orderFor(x),n=order.length,err=checkOrder(x,order),remaining=Number(x.total)-n;
  $('#countHint').textContent=err||n+(x.total?' of '+x.total:'')+' discs planned'+(remaining>0?' · '+remaining+' outside this session':'');
  if(page!=='drives')return;
@@ -280,11 +305,11 @@ function nextPrompt(requested){
  if(!d||d.state!=='confirming')return;
  promptDisc={id:active.id,disc:d.id,job:d.job,drive:d.drive,s:d.s,d:d.d};
  const expected='Season '+d.s+', Disc '+d.d;
- showDialog('Is this '+expected+'?', '<form id="confirm-disc">'+
+ showDialog('Is this '+(d.through?discName(d):expected)+'?', '<form id="confirm-disc">'+
   '<p><b>'+h(active.title)+' · '+h(drive(d.drive))+'</b><br>Original label <code>'+h(d.label||'No label')+'</code></p>'+
   '<p>'+h(d.evidence||'Check the printed disc.')+'</p>'+
   '<div class="fields"><label>Season and disc<input name="position" required maxlength="80" autocomplete="off" value="'+expected+'"></label></div>'+
-  '<small>Edit the assignment or press Enter to confirm. Other drives can continue.'+(demo?'':' Unanswered requests time out after 30 minutes by default.')+'</small>'+
+  (d.through?'<small>The first season identifies the combined set.</small>':'')+'<small>Edit the assignment or press Enter to confirm. Other drives can continue.'+(demo?'':' Unanswered requests time out after 30 minutes by default.')+'</small>'+
   '<p role="alert" id="confirm-error" hidden></p>'+
   '<div class="actions">'+btn('close','Later','quiet')+btn('replaceDisc','Eject and replace disc','quiet')+'<button type="submit" class="primary">Confirm</button></div>'+
   (gaps.length>1?'<small>'+gaps.length+' bays need confirmation</small>':'')+'</form>');
@@ -384,7 +409,7 @@ function board(keep=false){
  (pending.length?btn('review',pending.length+' to review →','quiet small review'):'<span>'+Math.round(done.length*100/discs.length)+'%</span>')+'</div></div></div>'+
  nextAction()+'<p>'+btn('inventory','Review seasons')+' <a class="manual-report" href="/series/report?id='+encodeURIComponent(active.id)+'">Download manual follow-up report (CSV)</a></p>'+(active.loading?loadingPanel():'')+'<section class="box queue"><div class="row"><h3>Disc queue</h3><div class="stats muted">'+
  [['ripping','↻ Ripping'],['checking','… Scanning'],['verified','✓ Complete'],['review','? Review'],['blocked','! Needs attention']].map(([s,t])=>'<span class="cell">'+t+'</span>').join('')+'</div></div>'+
- '<div class="strip">'+discs.map(d=>{const season=lastS===d.s?'':'<b>S'+pad(d.s)+' · '+discs.filter(x=>x.s===d.s&&x.state==='verified').length+'/'+discs.filter(x=>x.s===d.s).length+'</b>';lastS=d.s;
+ '<div class="strip">'+discs.map(d=>{const season=lastS===d.s?'':'<b>S'+pad(d.s)+(d.through?'–S'+pad(d.through):'')+' · '+discs.filter(x=>x.s===d.s&&x.state==='verified').length+'/'+discs.filter(x=>x.s===d.s).length+'</b>';lastS=d.s;
  return season+btn('select',({verified:'✓ ',blocked:'! ',review:'? ',partial:'! '}[d.state]||'')+pad(d.d),d.state+(selected===d.id?' selected':''),'data-disc="'+d.id+'" aria-label="'+discName(d)+' '+status[d.state]+'" title="'+discName(d)+' · '+status[d.state]+'"');}).join('')+'</div></section>'+
  '<div class="grid"><details class="box bay-details" data-inspection="'+h(active.id)+'/bays"><summary>All '+active.drives.length+' bays in this session</summary>'+
  [...active.drives].sort(bayOrder).map(path=>{
@@ -447,19 +472,22 @@ function pickControls(d,scan){
 }
 function numberControls(d,first,renaming){
  return '<div class="pick-controls numbering">'+
+  seasonSelect(d,renaming?d.files.find(f=>!f.skip&&f.a)?.s:d.sizes?groupContext(d).start?.s:d.s,'first-season')+
   field('First episode on Disc '+h(d.d),'first',first,1)+
   btn('renumber',renaming?'Renumber in track order':'Number selected in order','small')+
   '<span id="numberPreview" aria-live="polite"></span></div>';
 }
-function numberPlan(first,inputs){
+function numberPlan(first,inputs,d,season){
  let next=Number(first);
  if(!Number.isInteger(next)||next<1||next>9999)return null;
  const plan=[];
  for(const input of inputs){
   if(input.disabled||['X','SKIP'].includes(input.value.trim().toUpperCase()))continue;
+  if(d?.sizes&&next===d.sizes[season-d.s]+1&&plan.length){season++;next=1;}
   const [a,b]=input.value.split('-').map(Number),end=next+(b>a?b-a:0);
+  if(d?.sizes&&(!d.sizes[season-d.s]||end>d.sizes[season-d.s]))return null;
   if(end>9999)return null;
-  plan.push({input,start:next,end});
+  plan.push({input,start:next,end,season});
   next=end+1;
  }
  return plan;
@@ -467,10 +495,12 @@ function numberPlan(first,inputs){
 function updateNumberPreview(){
  const output=$('#numberPreview');
  if(!output)return;
- const plan=numberPlan($('input[name=first]').value,$$('.mapping'));
+ const plan=numberPlan($('input[name=first]').value,$$('.mapping'),current(),Number($('.first-season')?.value));
+ if(!plan&&current()?.sizes){output.textContent='Check the starting number and season limits. A single file cannot span two seasons.';return;}
  if(!plan){output.textContent='Enter the episode number for the first selected file on this disc.';return;}
  if(!plan.length){output.textContent='Select an episode file to preview numbering.';return;}
  const first=plan[0].start,last=plan.at(-1).end;
+ if(current()?.sizes){output.textContent='Proposed sequence · S'+pad(plan[0].season)+'E'+pad(first)+' → S'+pad(plan.at(-1).season)+'E'+pad(last);return;}
  output.textContent='First selected episode → E'+pad(first)+(last>first?' · Last → E'+pad(last):'')+'. Extras and unchecked files are skipped.';
 }
 function scanList(d){
@@ -502,35 +532,42 @@ function episodeNumbers(rows,s){
  return rows.filter(f=>!f.skip&&f.s===s&&f.a>0).flatMap(f=>Array.from({length:(f.b||f.a)-f.a+1},(_,i)=>f.a+i));
 }
 function inventoryPanel(stock){
- const seasons=[...new Set([...active.discs,...stock.files].map(d=>d.s))].sort((a,b)=>a-b);
+ const seasons=[...new Set([...active.discs,...stock.files].flatMap(d=>d.sizes?d.sizes.map((_,i)=>d.s+i):[d.s]))].sort((a,b)=>a-b);
  return '<p>'+h(active.title)+' · '+stock.files.length+' episode MKVs in the completed folder. Coverage uses filenames. RAW counts include unverified titles.</p>'+
   seasons.map(s=>{
-   const guide=Object.keys(active.guide?.[s]||{}).map(Number),found=episodeNumbers(stock.files,s);
+   const group=active.discs.find(d=>d.sizes&&d.s<=s&&d.through>=s);
+   const guide=group?Array.from({length:group.sizes[s-group.s]},(_,i)=>i+1):Object.keys(active.guide?.[s]||{}).map(Number);
+   const found=episodeNumbers(stock.files,s);
    const gaps=guide.filter(n=>!found.includes(n)),duplicates=found.filter((n,i)=>found.indexOf(n)!==i);
-   const discs=active.discs.filter(d=>d.s===s);
+   const discs=active.discs.filter(d=>d.s===s||(d.through>=s&&d.s<s));
    return '<section class="season-review"><h3>Season '+s+'</h3><p>On disk · '+ranges(found)+'</p>'+
-    (guide.length?'<p class="'+(gaps.length?'size-warning':'')+'">'+(guide.length-gaps.length)+' of '+guide.length+' guide episodes present'+(gaps.length?' · Missing '+ranges(gaps):'')+'</p>':'<p>No episode guide</p>')+
+    (guide.length?'<p class="'+(gaps.length?'size-warning':'')+'">'+(guide.length-gaps.length)+' of '+guide.length+(group?' planned':' guide')+' episodes present'+(gaps.length?' · Missing '+ranges(gaps):'')+'</p>':'<p>No episode guide</p>')+
     (duplicates.length?'<p class="size-warning">Overlapping names · '+ranges(duplicates)+'</p>':'')+
     discs.map(d=>btn('inspectDisc','<b>Disc '+d.d+'</b><span>'+h(status[d.state])+(d.episode_count?' · '+d.episode_count+' expected':'')+'</span><span>'+
      (['partial','verified'].includes(d.state)?ranges(episodeNumbers(d.files,s)):h(stock.raw[d.id]||0)+' in RAW')+'</span>','inspect-disc','data-disc="'+d.id+'"')).join('')+'</section>';
   }).join('')+stock.issues.map(x=>'<p class="size-warning">'+h(x)+'</p>').join('');
 }
+function episodeSummary(d,rows){
+ if(!d.sizes)return ranges(episodeNumbers(rows,d.s));
+ return d.sizes.map((_,i)=>d.s+i).filter(s=>episodeNumbers(rows,s).length).map(s=>'S'+pad(s)+' '+ranges(episodeNumbers(rows,s))).join(' · ')||'None';
+}
 function previewSave(d,rows){
- const kept=rows.filter(f=>!f.skip),episodes=episodeNumbers(kept,d.s);
+ const kept=rows.filter(f=>!f.skip),seasons=[...new Set(kept.map(f=>f.s))],episodes=seasons.flatMap(s=>episodeNumbers(kept,s));
  const others=active.discs.filter(x=>x!==d&&['verified','partial','publishing'].includes(x.state));
  const warnings=[];
- for(const other of others){
-  const overlap=episodeNumbers(other.files,d.s).filter(n=>episodes.includes(n));
-  if(overlap.length)warnings.push(ranges(overlap)+' already assigned to '+discName(other)+'.');
- }
- if(d.repair){
-  const overlap=episodeNumbers(d.repair.original.files,d.s).filter(n=>episodes.includes(n));
-  if(overlap.length)warnings.push(ranges(overlap)+' already saved on this disc. Choose an unused number.');
+ for(const s of seasons){
+  const selected=episodeNumbers(kept,s);
+  for(const other of [...others,...(d.repair?[d.repair.original]:[])]){
+   const overlap=episodeNumbers(other.files,s).filter(n=>selected.includes(n));
+   if(overlap.length)warnings.push('S'+pad(s)+' '+ranges(overlap)+' already assigned to '+discName(other)+'.');
+  }
  }
  if(d.repair&&kept.some(f=>!f.a))warnings.push('Assign an episode number to each recovered title.');
  const conflict=warnings.length>0;
- const guide=active.guide?.[d.s],outside=guide&&episodes.filter(n=>!guide[n]);
- if(outside?.length)warnings.push('Outside the guide · '+ranges(outside));
+ for(const s of seasons){
+  const guide=active.guide?.[s],outside=guide&&episodeNumbers(kept,s).filter(n=>!guide[n]);
+  if(outside?.length)warnings.push('Outside the guide · S'+pad(s)+' '+ranges(outside));
+ }
  if(!d.repair&&d.episode_count&&episodes.length!==d.episode_count)warnings.push(episodes.length+' episode numbers assigned · '+d.episode_count+' expected. Check extras, ranges and gaps.');
  if(d.incomplete||d.state==='partial')warnings.push('Check the gap left by missing titles.');
  const list=rows.map((r,i)=>{
@@ -538,16 +575,21 @@ function previewSave(d,rows){
   const f=d.files[i];
   return '<li><b>'+h(filename(d,r))+'</b><small>'+h(renameTargets?f.target:f.name)+' · '+duration(f.duration||f.sec)+' · '+sizeLabel(f)+'</small></li>';
  }).join('');
- showDialog('Review '+discName(d),'<p>'+kept.length+' files · '+ranges(episodes)+' · '+kept.filter(f=>!f.a).length+' extras</p>'+
+ showDialog('Review '+discName(d),'<p>'+kept.length+' files · '+episodeSummary(d,kept)+' · '+kept.filter(f=>!f.a).length+' extras</p>'+
   warnings.map(x=>'<p class="size-warning">'+h(x)+'</p>').join('')+'<ul class="save-preview">'+list+'</ul>'+
   (!renameTargets?'<p>'+ (rows.length-kept.length)+' unchecked · Only selected files will be published.</p>':'')+
   '<div class="actions">'+btn('close','Back to titles')+(conflict?'':btn('commitFiles',renameTargets?'Rename files':'Save selected files','primary'))+'</div>');
 }
+function episodeOptions(d,s,value){
+ const guide=active.guide?.[s]||{};
+ const numbers=d.sizes?Array.from({length:d.sizes[s-d.s]},(_,i)=>String(i+1)):Object.keys(guide);
+ return '<option value="">Choose episode</option>'+numbers.map(n=>'<option value="'+n+'" '+(value===n?'selected':'')+'>'+h('E'+pad(n)+(guide[n]?' · '+guide[n]:''))+'</option>').join('');
+}
 function episodeEditor(d,f,i,renaming=false,checked=!f.skip){
  const shown=f.suggestion&&!f.skip?{...f,...f.suggestion,unresolved:false}:f;
- const guide=active.guide?.[f.s??d.s]||{},value=mapping(shown),locked=!!(f.check_error||f.play_all_candidate);
- const options=Object.entries(guide).map(([n,title])=>'<option value="'+n+'" '+(value===n?'selected':'')+'>'+h('E'+pad(n)+' · '+title)+'</option>').join('');
- return '<div class="episode-editor"><label>Episode<select class="episode-choice" data-i="'+i+'" '+(!checked||locked?'disabled':'')+'><option value="">Choose episode</option>'+options+'</select></label>'+
+ const s=shown.s??d.s,guide=active.guide?.[s]||{},value=mapping(shown),locked=!!(f.check_error||f.play_all_candidate);
+ const options=episodeOptions(d,s,value);
+ return '<div class="episode-editor">'+seasonSelect(d,s,'row-season')+'<label>Episode<select class="episode-choice" data-i="'+i+'" '+(!checked||locked?'disabled':'')+'>'+options+'</select></label>'+
   '<div class="file-choices">'+(renaming?'':'<label><input type="checkbox" class="save-file" aria-label="Save '+h(f.name)+'" data-i="'+i+'" '+(checked&&!locked?'checked':'')+' '+(locked?'disabled':'')+'> Save</label>')+btn('setExtra','Extra',value==='X'?'small primary':'small','data-i="'+i+'" '+(locked?'disabled':''))+'</div>'+
   '<details '+(renaming&&(!options||!guide[value])?'open ':'')+'data-inspection="'+h(active.id+'/'+d.id+'/assignment/'+f.index)+'"><summary>'+(renaming?'Episode number or range':'Advanced assignment')+'</summary><input aria-label="Episode or extra for track '+(i+1)+'" class="mapping" maxlength="9" placeholder="Episode or range" value="'+h(value)+'" '+(locked?'readonly':'')+'><small>Episode range, X for extra'+(renaming?'.':', SKIP to exclude.')+'</small></details></div>';
 }
@@ -558,6 +600,24 @@ function retryBayOptions(disc){
   !active.discs.some(other=>other.id!==disc.id&&other.drive===d.path&&['replacing','confirming','checking','selecting','ripping','verifying','publishing','blocked'].includes(other.state)))
   .sort((a,b)=>bayOrder(a.path,b.path)).map(d=>'<option value="'+h(d.path)+'" '+(d.path===disc.drive?'selected':'')+'>'+h(drive(d.path))+(d.path===disc.drive?' · current bay':'')+'</option>').join('');
 }
+function groupPoint(d,ordinal){
+ if(!d.sizes||!ordinal)return null;
+ for(const [i,n] of d.sizes.entries()){
+  if(ordinal<=n)return {s:d.s+i,a:ordinal};
+  ordinal-=n;
+ }
+ return null;
+}
+function groupContext(d){
+ const prev=active.discs.find(x=>x.s===d.s&&x.d===d.d-1&&x.through===d.through&&x.state==='verified');
+ const end=Math.max(0,...(prev?.files||[]).filter(f=>!f.skip&&f.a).map(f=>d.sizes.slice(0,f.s-d.s).reduce((a,b)=>a+b,0)+f.b));
+ const start=groupPoint(d,d.first_unknown?(end?end+1:0):d.first);
+ return {start,last:groupPoint(d,end),next:groupPoint(d,end+1)};
+}
+function seasonSelect(d,selected,cls){
+ if(!d.sizes)return '';
+ return '<label>'+(cls==='first-season'?'Starting season':'Season')+'<select class="'+cls+'">'+d.sizes.map((_,i)=>'<option value="'+(d.s+i)+'" '+(selected===d.s+i?'selected':'')+'>Season '+(d.s+i)+'</option>').join('')+'</select></label>';
+}
 function previousNumbering(d){
  const previous=active.discs?.find(x=>x.s===d.s&&x.d===d.d-1);
  const saved=['verified','partial'].includes(previous?.state);
@@ -565,11 +625,17 @@ function previousNumbering(d){
  return {saved,last,partial:previous?.state==='partial'};
 }
 function startingEpisode(d){
+ if(d.sizes)return groupContext(d).start?.a||'';
  if(!d.first_unknown)return d.first||1;
  const {last,partial}=previousNumbering(d);
  return last&&!partial?last+1:'';
 }
 function numberingContext(d){
+ if(d.sizes){
+  const {start,last,next}=groupContext(d);
+  return '<p class="review-hint">'+(last?'The last numbered episode on Disc '+(d.d-1)+' was <b>'+number(last)+'</b>. '+(next?'The next in sequence would be <b>'+number(next)+'</b>. ':''):'')+
+   (start?'Planned start · '+number(start)+'.':'Confirm a starting season and episode before numbering.')+'</p>';
+ }
  if(d.d===1)return '<p class="review-hint">Season '+h(d.s)+' normally starts at E01.</p>';
  const {saved,last,partial}=previousNumbering(d);
  const planned=!d.first_unknown&&d.first?' The planned start for Disc '+h(d.d)+' is <b>E'+pad(d.first)+'</b>.':'';
@@ -605,7 +671,7 @@ function detail(){
    content+=numberingContext(d)+'<p class="message review">Rename completed MKVs. Check each current and proposed filename before saving. Excluded files stay unchanged.</p>'+
     (first?numberControls(d,first,true):'')+
     (d.state==='partial'?'<p class="review-hint">Check numbering gaps for missing episodes after renumbering.</p>':'');
-  }else if(review&&d.repair)content+='<p class="message review">Already saved on this disc · '+ranges(episodeNumbers(d.repair.original.files,d.s))+'. Check the recovered title before choosing its episode number.</p>';
+  }else if(review&&d.repair)content+='<p class="message review">Already saved on this disc · '+episodeSummary(d,d.repair.original.files)+'. Check the recovered title before choosing its episode number.</p>';
   else if(review)content+=numberingContext(d)+(d.incomplete?'<p class="message blocked">Missing or failed files will be skipped. Keep their episode-number gaps; the manual follow-up report records them.</p>':'')+'<p class="message review">Check Save for the titles you want. Unchecked files stay in RAW. Mark bonuses as Extra before numbering.</p>'+
    (list.some(f=>f.suggestion)?'<p class="review-hint">Suggestions use the preceding disc and aired episode guide. DVD order may differ.</p>':'');
   const manual=review&&!renaming;
@@ -692,12 +758,14 @@ function changes(validate){
   if(renameTargets&&file.skip)return {index:file.index,skip:true};
   const row=rows.get(i);
   const old=disc.files[i],value=row.querySelector('.mapping'),title=row.querySelector('.etitle');
+  const season=row.querySelector('.row-season'),s=season?Number(season.value):old.s;
   const box=row.querySelector('.save-file');
   const v=value.value.trim().toUpperCase(),extra=v==='X',skip=box?!box.checked:v==='SKIP';
   if(box){
    row.classList.toggle('excluded-row',skip);
    row.querySelector('.episode-choice').disabled=skip;
    row.querySelector('[data-action="setExtra"]').disabled=skip;
+   if(season)season.disabled=skip;
    value.disabled=skip;
    title.disabled=skip;
    if(skip){
@@ -708,7 +776,7 @@ function changes(validate){
   }
   const m=v.match(/^(\d{1,4})(?:-(\d{1,4}))?$/);
   let a=extra||skip?0:Number(m?.[1]),b=extra||skip?0:Number(m?.[2]||a);
-  const bad=!extra&&!skip&&(!m||a<1||b<a||b-a>99||b>9999);
+  const bad=!extra&&!skip&&(!m||a<1||b<a||b-a>99||b>9999||(disc.sizes&&b>disc.sizes[s-disc.s]));
   value.setAttribute('aria-invalid',String(bad));
   if(bad){
    $('#title'+i).textContent=old.name;
@@ -718,7 +786,7 @@ function changes(validate){
    return null;
   }
   for(let e=a;e&&e<=b;e++){
-   const id=old.s+'.'+e;
+   const id=s+'.'+e;
    if(validate&&used.has(id))throw Error('Two files cover episode '+e+'.');
    used.add(id);
   }
@@ -729,8 +797,8 @@ function changes(validate){
   row.querySelector('[data-action="setExtra"]').classList.toggle('primary',extra);
   row.classList.toggle('excluded-row',skip);
   title.hidden=!extra||skip;
-  const suggestion=active.guide?.[old.s]?.[a]||(a===old.a?old.title:'')||old.name;
-  const f={s:old.s,a,b,index:old.index,skip,title:extra?title.value.trim()||'Extra':suggestion};
+  const suggestion=active.guide?.[s]?.[a]||(s===old.s&&a===old.a?old.title:'')||old.name;
+  const f={s,a,b,index:old.index,skip,title:extra?title.value.trim()||'Extra':suggestion};
   $('#title'+i).textContent=extra?old.name:suggestion;
   $('#target'+i).textContent=filename(disc,f);
   return f;
@@ -775,13 +843,20 @@ document.addEventListener('submit',event=>{
  if(event.target.id==='tray')task(async()=>{const value=$('#tray input').value;modal.close();view(await api('simulate',{disc:selected,label:value}),selected);});
 });
 document.addEventListener('change',e=>{
+ if(e.target.matches('.first-season')){dirty=true;updateNumberPreview();return;}
+ if(e.target.matches('.row-season')){
+  const row=e.target.closest('.trackrow'),s=Number(e.target.value);
+  row.querySelector('.episode-choice').innerHTML=episodeOptions(current(),s,'');
+  row.querySelector('.mapping').value='';
+  dirty=true;changes(false);return;
+ }
  if(!e.target.matches('.episode-choice,.save-file'))return;
  if(e.target.matches('.episode-choice'))e.target.closest('.trackrow').querySelector('.mapping').value=e.target.value;
  dirty=true;updatePicks();
  if(current().state!=='selecting')changes(false);
 });
 document.addEventListener('input',e=>{
- if(e.target.matches('input[name=first]')){dirty=true;updateNumberPreview();}
+ if(e.target.matches('input[name=first],.first-season')){dirty=true;updateNumberPreview();}
  if(e.target.matches('.mapping,.etitle')){
   if(e.target.matches('.mapping')&&e.target.value.trim().toUpperCase()==='SKIP'&&!renameTargets){
    e.target.closest('.trackrow').querySelector('.save-file').checked=false;e.target.value='';updatePicks();
@@ -869,9 +944,16 @@ document.addEventListener('click',event=>{
    view(await api('select_titles',{id,disc:selected,job:disc.job,indices}),selected);break;}
   case 'saveNames':previewSave(disc,changes(true));break;
   case 'renumber':{
-   const plan=numberPlan($('input[name=first]').value,$$('.mapping'));
+   const plan=numberPlan($('input[name=first]').value,$$('.mapping'),current(),Number($('.first-season')?.value));
    if(!plan)throw Error('Choose a starting episode that keeps all episode numbers between 1 and 9999.');
-   for(const {input,start,end} of plan)input.value=start===end?String(start):start+'-'+end;
+   for(const {input,start,end,season} of plan){
+    input.value=start===end?String(start):start+'-'+end;
+    if(current()?.sizes){
+     const row=input.closest('.trackrow');
+     row.querySelector('.row-season').value=season;
+     row.querySelector('.episode-choice').innerHTML=episodeOptions(current(),season,input.value);
+    }
+   }
    dirty=true;changes(false);break;}
   case 'approve':previewSave(disc,changes(true));break;
   case 'commitFiles':{

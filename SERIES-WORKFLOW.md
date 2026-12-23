@@ -123,3 +123,18 @@ This updates the completed MKVs and the session record. RAW files and other disc
 Select **Saved with gaps** and choose **Re-rip missing titles**. Pick an empty compatible bay and insert the original disc when prompted. A finished session reopens for recovery. ARM checks the scan against the saved disc, searches earlier RAW folders and requests only missing or failed tracks that still need copying. Previously published files and deliberately excluded titles stay untouched.
 
 Review the recovered titles and enter their episode numbers. The original assignments remain reserved. **Return to Saved with gaps** cancels a pending recovery or leaves an unsuccessful attempt for later. Once all gaps are saved, the disc is marked complete.
+
+### DVDs labeled with multiple seasons
+
+In disc order setup, use one row for each group that shares disc numbering.
+For example, enter Season 7, Through season 8 and the number of DVDs bearing that label.
+Leave the separate Season 8 disc count blank. The episode guide supplies season totals.
+For manual setup or a different cut, enter totals such as `24,6` in Episodes per season.
+The series saves these boundaries locally. No AI service or URL is required.
+
+Episodes per disc is a separate field. Supply counts in physical order if known, so
+drives can finish out of order. Otherwise leave it blank and select titles after
+scanning. When the previous disc is verified, its last saved episode supplies the next
+starting point. You can also choose a starting season and episode in Review.
+Number selected in order skips extras and unchecked titles and resets to E01 at
+each season boundary. Check the proposed filenames against the DVD order before saving.

@@ -4,6 +4,7 @@ import stat
 from statistics import median
 
 from .title_selection import split_play_all
+from .planning import group_start, position
 
 
 def exclude_combined(disc):
@@ -23,6 +24,15 @@ def suggest_episodes(state, disc):
     rows = [f for f in disc.get("files", []) if (not f.get("skip") or f.get("check_error"))
             and not (f.get("a") == 0 and not f.get("unresolved"))]
     if not rows:
+        return
+    if disc.get("sizes"):
+        first = group_start(state, disc)
+        for i, f in enumerate(sorted(rows, key=lambda f: f["index"])):
+            f.pop("suggestion", None)
+            slot = position(disc, first+i) if first else None
+            if slot and f.get("unresolved"):
+                s, n = slot
+                f["suggestion"] = dict(s=s, a=n, b=n, title=state.get("guide", {}).get(str(s), {}).get(str(n), ""))
         return
     first = disc.get("first") if not disc.get("first_unknown") else None
     previous = next((d for d in state["discs"] if d.get("s") == disc.get("s")

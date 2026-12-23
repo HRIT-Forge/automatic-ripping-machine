@@ -191,3 +191,13 @@ html=vm.runInContext('inventoryPanel({files:[{s:4,a:1,b:2}],raw:{9:16},issues:[]
 assert.match(html,/2 of 3 guide episodes present · Missing E03/);
 assert.match(html,/16 in RAW/);
 console.log('Passed scan checkboxes, optional filename groups and season coverage.');
+
+context.group={s:7,through:8,sizes:[24,6],d:2,first:23,files:[]};
+context.inputs=['','X','1','2'].map(value=>({value}));
+const sequence=vm.runInContext('numberPlan(23,inputs,group,7)',context);
+assert.deepEqual(Array.from(sequence,x=>[x.season,x.start]),[[7,23],[7,24],[8,1]]);
+assert.equal(vm.runInContext('numberPlan(5,inputs,group,8)',context),null);
+vm.runInContext("active={guide:{},discs:[group,{...group,d:1,state:'verified',files:[{s:7,a:24,b:24}]}]};group.first_unknown=true",context);
+assert.equal(vm.runInContext('number(groupContext(group).start)',context),'S08E01');
+assert.match(vm.runInContext('inventoryPanel({files:[],raw:{},issues:[]})',context),/0 of 6 planned episodes/);
+console.log('Passed combined season rollover, extras, limits and offline coverage.');

@@ -14,6 +14,11 @@ _SLOT = re.compile(
 )
 
 
+_GROUP_SLOT = re.compile(
+    r"(.+?) *(?:SEASONS?|S) *([0-9]{1,3}) +(?:AND +)?(?:S *)?([0-9]{1,3}) *(?:DISC|DISK|DVD|D) *([0-9]{1,3})"
+)
+
+
 def _key(text):
     return "".join(c for c in str(text).casefold() if c.isalnum())
 
@@ -72,6 +77,11 @@ def check_slot(show, disc, labels):
     except ValueError:
         return dict(evidence="The label disagrees with the requested disc. Check the printed disc.",
                     needs_confirmation=True, source="conflict")
+    if disc.get("through") and len(labels) == 1:
+        group = _GROUP_SLOT.fullmatch(re.sub(r"[\W_]+", " ", labels[0].upper()).strip())
+        if (group and _key(group[1]) == _key(show)
+                and tuple(map(int, group.groups()[1:])) == (disc["s"], disc["through"], disc["d"])):
+            return dict(evidence="Both seasons and disc match", needs_confirmation=False, source="label")
     slot, reason = _identity(show, labels)
     if slot == (disc["s"], disc["d"]):
         return dict(evidence=evidence, needs_confirmation=False, source="label")
@@ -106,7 +116,7 @@ def confirm_position(state, disc, text):
             raise ValueError("This swap would put a Blu-ray in a DVD-only drive.")
         # Physical state, labels, job IDs, and RAW paths belong to the drive.
         # Only the requested catalog entries move.
-        for key in ("s", "d", "first", "first_unknown", "name", "tracks", "format", "episode_count"):
+        for key in ("s", "d", "first", "first_unknown", "name", "tracks", "format", "episode_count", "through", "sizes"):
             if key in disc or key in target:
                 left, right = disc.pop(key, None), target.pop(key, None)
                 if left is not None:

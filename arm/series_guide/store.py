@@ -372,7 +372,8 @@ class Store:
                     raise ValueError(f"Previous save may have created {locked}. Retry with the same name.")
             if disc.get("repair"):
                 allowed = set(disc["repair"]["indices"])
-                if any(f["index"] not in allowed or f["s"] != disc["s"] or (not f.get("skip") and not f["a"])
+                if any(f["index"] not in allowed or not disc["s"] <= f["s"] <= disc.get("through", disc["s"])
+                       or (not f.get("skip") and not f["a"])
                        for f in files):
                     raise ValueError("Only missing tracks from this season can be recovered.")
             self.check_overlap(state, disc, episodes)

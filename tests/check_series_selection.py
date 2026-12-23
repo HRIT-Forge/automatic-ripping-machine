@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "arm"))
 from series_guide.title_selection import needs_review, split_play_all  # noqa: E402
-from series_guide import planning, review  # noqa: E402
+from series_guide import batch, planning, review  # noqa: E402
 
 
 def observations(durations):
@@ -15,6 +15,43 @@ def observations(durations):
 
 
 class Selection(unittest.TestCase):
+    def test_combined_seasons_finish_out_of_order(self):
+        guide = {str(s): {str(n): f"Episode {n}" for n in range(1, size+1)}
+                 for s, size in [(1, 6), (2, 22)]}
+        opts = dict(drives=["A"], seasons=[dict(s=1, through=2, count=4, per=7)])
+        state = planning.make_session(opts, dict(provider="tv", title="Show", guide=guide), ["A"])
+        discs = state["discs"]
+        for idx, expected in [(1, "S02E02"), (3, "S02E16"), (0, "S01E01")]:
+            files, confident, _ = planning.suggest(state, discs[idx], observations([1400]*7))
+            self.assertFalse(confident)
+            self.assertEqual(planning.code(files[0]), expected)
+        self.assertEqual(files[-1]["title"], "Episode 1")
+        self.assertEqual(planning.naming(state, discs[0], files)[0][-1], "Show-S02E01.mkv")
+        with self.assertRaises(ValueError):
+            planning.naming(state, discs[0], [dict(files[-1], s=1, a=7, b=7)])
+        opts["seasons"].append(dict(s=2, count=1))
+        with self.assertRaises(ValueError):
+            planning.make_session(opts, dict(provider="tv", title="Show", guide=guide), ["A"])
+
+    def test_offline_group_requires_boundaries_and_verified_predecessor(self):
+        row = dict(s=7, through=8, count=2, start=23)
+        opts = dict(drives=["A"], title="Show", seasons=[row])
+        with self.assertRaises(ValueError):
+            planning.make_session(opts, dict(provider="manual"), ["A"])
+        row["totals"] = [24, 6]
+        state = planning.make_session(opts, dict(provider="manual"), ["A"])
+        first, second = state["discs"]
+        for label, confirm in [("SHOW_SEASONS_7_AND_8_D1", False), ("Show S07 S08 Disc 1", False),
+                               ("Other S07 S08 D1", True), ("Show S07 S08 D2", True)]:
+            self.assertEqual(batch.check_slot("Show", first, [label])["needs_confirmation"], confirm)
+        first["files"] = planning.suggest(state, first, observations([1400]*2))[0]
+        first["state"] = "partial"
+        self.assertIsNone(planning.group_start(state, second))
+        first["state"] = "verified"
+        files, _, _ = planning.suggest(state, second, observations([1400]*7))
+        self.assertEqual(planning.code(files[0]), "S08E01")
+        self.assertTrue(files[-1]["unresolved"])
+
     def test_expected_counts_are_per_disc_and_independent_of_filenames(self):
         opts = dict(title="Taxi", drives=["A"], seasons=[dict(s=1, count=3, per=[8, 8, 6]),
                                                        dict(s=2, count=4, per=6), dict(s=3, count=4)])

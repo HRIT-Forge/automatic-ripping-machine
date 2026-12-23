@@ -46,6 +46,8 @@ def label_check(disc, labels):
         if not (parsed["s"] or parsed["d"]):
             continue
         for key, field in (("s", "season"), ("d", "disc")):
+            if key == "s" and disc.get("through") and all(disc["s"] <= n <= disc["through"] for n in parsed[key]):
+                continue
             if parsed[key] and parsed[key] != [disc[key]]:
                 raise ValueError(f"Label {raw} conflicts with expected {field} {disc[key]}. "
                                  "Check the disc and drive before retrying.")
@@ -71,6 +73,49 @@ def disc_media(disc, fallback):
 def compatible(state, disc, drive):
     return (disc_media(disc, state.get("media")) != "bd"
             or drive in state.get("bd_drives", []))
+
+
+def season_sizes(row, guide, start):
+    """Resolve a physical disc group's numbering boundaries once, at setup."""
+    end = integer(row.get("through") or start, start, 999)
+    if end == start:
+        return []
+    supplied = row.get("totals")
+    if supplied is not None:
+        if not isinstance(supplied, list) or len(supplied) != end - start + 1:
+            raise ValueError("Enter one episode total per season in the combined set.")
+        return [integer(n) for n in supplied]
+    sizes = []
+    for season in range(start, end + 1):
+        entries = guide.get(str(season), {})
+        if not entries or any(str(n) not in entries for n in range(1, len(entries)+1)):
+            raise ValueError(f"Enter season totals. Season {season} has no continuous episode guide.")
+        sizes.append(len(entries))
+    return sizes
+
+
+def position(disc, ordinal):
+    """Map a one-based offset within the group to a season and episode."""
+    if not disc.get("sizes"):
+        return disc["s"], ordinal
+    for offset, count in enumerate(disc["sizes"]):
+        if 1 <= ordinal <= count:
+            return disc["s"] + offset, ordinal
+        ordinal -= count
+    return None
+
+
+def group_start(session, disc):
+    if not disc.get("first_unknown"):
+        return disc["first"]
+    prior = next((d for d in session["discs"] if d["s"] == disc["s"] and d["d"] == disc["d"]-1
+                  and d.get("sizes") == disc["sizes"] and d["state"] == "verified"), None)
+    if prior:
+        ends = [sum(disc["sizes"][:f["s"]-disc["s"]]) + f["b"] for f in prior["files"]
+                if not f.get("skip") and f.get("a")]
+        if ends:
+            return max(ends)+1
+    return None
 
 
 def make_session(options, pack, available, bd_drives=None):
@@ -99,8 +144,14 @@ def make_session(options, pack, available, bd_drives=None):
             if episodes:
                 disc["episode_count"] = len(episodes)
     else:
+        groups = {}
         for row in options.get("seasons", []):
             s = integer(row["s"], 0, 999)
+            sizes = season_sizes(row, pack.get("guide", {}), s)
+            for season in range(s, s + max(1, len(sizes))):
+                if season in groups and (sizes or groups[season]):
+                    raise ValueError("A combined season cannot also appear in another row.")
+                groups[season] = bool(sizes)
             n = integer(row["count"], 1, 100)
             first = integer(row.get("start", 1))
             start_disc = integer(row.get("disc", 1), 1, 999)
@@ -111,10 +162,15 @@ def make_session(options, pack, available, bd_drives=None):
             counts = [integer(value, 1, 100) if value is not None else None for value in counts]
             if len(discs) + n > 300 or start_disc + n - 1 > 999:
                 raise ValueError("Check the number of selected discs.")
+            if sizes and (first > sizes[0] or first - 1 + sum(c or 1 for c in counts) > sum(sizes)):
+                raise ValueError("Planned episodes exceed the combined season range.")
             for i in range(n):
                 d = start_disc + i
                 discs.append(dict(s=s, d=d, name=f"Season {s} Disc {d}", tracks=[],
                                   first=first, first_unknown=None in counts[:i], episode_count=counts[i]))
+                if sizes:
+                    end = s + len(sizes) - 1
+                    discs[-1].update(through=end, sizes=sizes, name=f"Seasons {s}–{end} Disc {d}")
                 first += counts[i] or 0
         discs.sort(key=lambda row: (row["s"], row["d"]))
     keys = {(d["s"], d["d"]) for d in discs}
@@ -122,7 +178,8 @@ def make_session(options, pack, available, bd_drives=None):
         raise ValueError("Select 1–300 distinct discs.")
     if total and len(discs) > total:
         raise ValueError("The disc list exceeds the total for your set.")
-    if season_count and len({s for s, d in keys if s}) > season_count:
+    covered = {season for d in discs for season in range(d["s"], d.get("through", d["s"])+1) if season}
+    if season_count and len(covered) > season_count:
         raise ValueError("The selected discs span more seasons than you entered.")
     for i, disc in enumerate(discs):
         disc.update(id=i+1, state="queued", drive="", job=None, reason="", files=[], label="", evidence="")
@@ -175,7 +232,7 @@ def suggest(session, disc, observations):
     matched = set()
     expected = disc["tracks"]
     confident = bool(expected)
-    first = disc["first"]
+    first = group_start(session, disc) if disc.get("sizes") else disc["first"]
     season_guide = session["guide"].get(str(disc["s"]), {})
     count = disc.get("episode_count")
     different_count = count is not None and len(observations) != count
@@ -184,13 +241,22 @@ def suggest(session, disc, observations):
         choices = [t for t in expected if obs["src"] and t["src"] == obs["src"].lower()
                    and t["size"] == obs["size"] > 0 and abs(t["sec"] - obs["sec"]) <= 1 and t["sec"]]
         match = choices[0] if len(choices) == 1 and choices[0]["index"] not in matched else None
-        a = first + offset
+        a = (first or 1) + offset
         b, s = a, disc["s"]
         title = episode_title(session, s, a)
         unresolved = False
         if match:
             matched.add(match["index"])
-        if match and match["kind"] != "unknown":
+        if disc.get("sizes"):
+            slot = position(disc, a) if first and not different_count else None
+            if slot:
+                s, a = slot
+                b, title = a, episode_title(session, s, a)
+            else:
+                a = b = 0
+                title, unresolved = "", True
+            confident = False
+        elif match and match["kind"] != "unknown":
             a, b, s, title = match["a"], match["b"], match["s"], match["title"]
         else:
             confident = False
@@ -237,6 +303,8 @@ def naming(session, disc, files):
         s = integer(row["s"], 0, 999)
         a, b = integer(row["a"], 0), integer(row["b"], 0)
         if a:
+            if disc.get("sizes") and (not disc["s"] <= s <= disc["through"] or b > disc["sizes"][s-disc["s"]]):
+                raise ValueError("Episode outside the combined season range. Check the season and episode.")
             if b < a or b - a > 99:
                 raise ValueError("Invalid episode range.")
             nums = {(s, n) for n in range(a, b + 1)}
