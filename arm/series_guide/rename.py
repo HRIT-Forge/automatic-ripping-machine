@@ -21,7 +21,7 @@ def _moves(store, state, disc, changes, final):
         if row.get("skip"):
             files[i] = old
             continue
-        if row["s"] != old["s"] and not disc.get("sizes"):
+        if row["s"] != old["s"] and not disc.get("sizes") and not disc.get("capture"):
             raise ValueError("Keep the original season.")
         source = Path(old["target"])
         if source.parent not in (Path("."), Path("Featurettes")) or source.suffix != ".mkv":

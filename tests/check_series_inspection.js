@@ -209,3 +209,9 @@ assert.equal(vm.runInContext('scanPoint(group,31)',context),null);
 assert.equal(vm.runInContext('scanFirst(group,new Map([[1,23]]))',context),23);
 assert.equal(vm.runInContext('scanFirst(group,new Map())',context),25);
 console.log('Passed scan review suggestions, ordering and bounds.');
+
+vm.runInContext(source.slice(source.indexOf('function guideOrder('),source.indexOf('function seriesEditor(')),context);
+assert.equal(vm.runInContext("number(guideOrder({'2':{'1':'Return'},'1':{'1':'Pilot'},'0':{'1':'Bonus'}})[1])",context),'S02E01');
+assert.equal(vm.runInContext("number(parseCode('S02E03-E04'))",context),'S02E03-E04');
+assert.equal(vm.runInContext("parseCode('S02E04-E01')",context),null);
+console.log('Passed series guide ordering and manual episode range parsing.');

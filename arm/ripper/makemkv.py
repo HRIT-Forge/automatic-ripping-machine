@@ -887,6 +887,10 @@ def process_single_tracks(job, rawpath, mode: str):
             with open(batch_info_file, 'a') as f:
                 f.write(f"\nBINF:{int(time())},{process_index},{len(tracks_to_process)},0000")
 
+        context = getattr(job, "_series", None)
+        if context and context.get("capture"):
+            with context["store"].owned(context["token"], {"ripping"}) as (_, disc):
+                disc["writing_index"] = int(track.track_number)
         logging.debug("Starting to rip single track.")
         collections.deque(run(cmd, OutputType.MSG), maxlen=0)
         process_index += 1

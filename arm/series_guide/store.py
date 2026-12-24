@@ -271,6 +271,7 @@ class Store:
             if disc["state"] in {"blocked", "partial"}:
                 disc.setdefault("attempts", []).append(previous)
             disc.pop("approved_next", None)
+            disc.pop("writing_index", None)
             disc.update(drive=path, state="insert", selection_confirmed=False, awaiting_selection=False,
                         reason="Insert the requested disc in the open bay and close the tray.",
                         label="", evidence="", files=[], job=None, raw="", probe="", owner=None,
@@ -325,7 +326,10 @@ class Store:
 
     def begin_load(self, token):
         with self.owned(token, {"checking"}) as (state, disc):
-            disc.update(batch.check_slot(state["title"], disc, [disc["label"]]))
+            if disc.get("capture"):
+                disc.update(needs_confirmation=False, source="order", evidence="Disc position in this set")
+            else:
+                disc.update(batch.check_slot(state["title"], disc, [disc["label"]]))
             if disc.pop("out_of_turn", False):
                 disc.update(needs_confirmation=True, source="prompt",
                             evidence="A different tray was requested. Check the disc in this drive.")
@@ -371,14 +375,52 @@ class Store:
         with self.owned(token, {"confirming"}) as (state, disc):
             if not state["active"] or any(disc[k] != request[k] for k in ("drive", "s", "d")):
                 raise ValueError("The requested disc changed. Refresh the drive list.")
+            if disc.get("capture") and request["position"] != f'Season 1, Disc {disc["d"]}':
+                raise ValueError("Confirm the requested position or replace the disc.")
             batch.confirm_position(state, disc, request["position"])
             advance_loading(state, disc)
+
+    def prepare_names(self, key, assignments):
+        """Validate every pending disc together. Keep drafts for interrupted publication."""
+        with self.update(key) as state:
+            self.require_captured(state)
+            pending = [d for d in state["discs"] if d["state"] == "review"]
+            if not isinstance(assignments, list) or not pending or len(assignments) != len(pending):
+                raise ValueError("The list of captured discs changed. Refresh the series.")
+            used, previews = set(), []
+            for disc, item in zip(pending, assignments):
+                if (not isinstance(item, dict) or item["disc"] != disc["id"] or item["job"] != disc["job"]
+                        or disc.get("repair")):
+                    raise ValueError("The captured disc changed. Refresh the series.")
+                files = plan.edit(state, disc, item["changes"])
+                names, episodes = plan.naming(state, disc, files)
+                if episodes & used:
+                    raise ValueError("Two discs use the same episode number.")
+                self.check_overlap(state, disc, episodes)
+                for f, name in zip(files, names):
+                    locked = disc.get("saved_names", {}).get(f["name"])
+                    if locked and name != locked:
+                        raise ValueError(f"Retry the previous filename {locked}.")
+                used.update(episodes)
+                disc["draft"] = item["changes"]
+                previews.append(names)
+            return previews
+
+    @staticmethod
+    def require_captured(state):
+        if state.get("title_review") != "capture" or not all(
+                d["state"] in {"review", "verified", "partial"} for d in state["discs"]):
+            raise ValueError("Finish ripping every disc before naming the series.")
 
     def reserve_outputs(self, token, changes=None, owner=None):
         valid = {"review"} if changes is not None else {"verifying"}
         with self.owned(token, valid) as (state, disc):
             if disc.get("needs_confirmation"):
                 raise ValueError("Confirm the disc in this bay before saving.")
+            if disc.get("capture") and not disc.get("repair"):
+                self.require_captured(state)
+                if not changes or changes != disc.get("draft"):
+                    raise ValueError("Review the series filenames together before saving.")
             files = plan.edit(state, disc, changes) if changes is not None else disc["files"]
             names, episodes = plan.naming(state, disc, files)
             for f, name in zip(files, names):
@@ -387,7 +429,7 @@ class Store:
                     raise ValueError(f"Previous save may have created {locked}. Retry with the same name.")
             if disc.get("repair"):
                 allowed = set(disc["repair"]["indices"])
-                if any(f["index"] not in allowed or not disc["s"] <= f["s"] <= disc.get("through", disc["s"])
+                if any(f["index"] not in allowed or (not disc.get("capture") and not disc["s"] <= f["s"] <= disc.get("through", disc["s"]))
                        or (not f.get("skip") and not f["a"])
                        for f in files):
                     raise ValueError("Only missing tracks from this season can be recovered.")
@@ -427,6 +469,7 @@ class Store:
                 disc["files"] = [recovered.get(f["index"], f) for f in repair["original"]["files"]]
                 disc["incomplete"] = bool(set(repair["indices"]) - recovered.keys())
                 disc["skipped_titles"] = repair["original"].get("skipped_titles", [])
+            disc.pop("draft", None)
             disc.pop("saved_names", None)
             disc.pop("owner", None)
             disc.update(state="partial" if disc.get("incomplete") else "verified", reason="")

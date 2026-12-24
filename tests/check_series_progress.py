@@ -9,6 +9,18 @@ from series_guide.progress import annotate  # noqa: E402
 
 
 class Progress(unittest.TestCase):
+    def test_capture_tracks_one_writer_and_defers_episode_suggestions(self):
+        with TemporaryDirectory() as tmp:
+            raw = Path(tmp) / "job"
+            raw.mkdir()
+            files = [dict(index=i, name=f"title_t0{i}.mkv", unresolved=True) for i in range(3)]
+            for item in files[:2]:
+                (raw / item["name"]).write_bytes(b"data")
+            disc = dict(capture=True, writing_index=1, state="ripping", raw=str(raw), files=files)
+            annotate(dict(discs=[disc]), tmp)
+            self.assertEqual([f["progress"]["status"] for f in files], ["unchecked", "writing", "waiting"])
+            self.assertFalse(any("suggestion" in f for f in files))
+
     def test_alternate_names_report_progress_without_changing_episode_mapping(self):
         with TemporaryDirectory() as tmp:
             raw = Path(tmp) / "job"

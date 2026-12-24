@@ -394,6 +394,62 @@ class DirectMKV(unittest.TestCase):
         self.assertEqual([d["state"] for d in store.view()[0]["discs"]], ["blocked", "verified"])
         self.assertFalse((self.final / "Show-S01E01.mkv").exists())
 
+    def test_capture_defers_all_names_until_every_disc_is_verified(self):
+        from arm.series_guide import planning, worker
+        from arm.series_guide.store import Store
+        store = Store(self.root / "arm.db")
+        drives = ["/dev/sr0"]
+        opts = dict(drives=drives, total=2, titleReview="capture")
+        pack = dict(provider="tv", title="Show", year=2020, runtime=1440,
+                    guide={"1": {"1": "Pilot"}, "2": {"1": "Return"}})
+        state = store.start(planning.make_session(opts, pack, drives))
+        config = dict(vars(self.job.config), DELRAWFILES=False)
+        Path(config["COMPLETED_PATH"]).mkdir()
+        items = []
+        key = state["id"]
+        for n in (1, 2):
+            token = store.claim(drives[0], n, f"SHOW_SEASONS_7_AND_8_D{n}")
+            self.assertFalse(store.begin_load(token))
+            raw = self.raw if n == 1 else self.raw.with_name("Show2")
+            raw.mkdir(exist_ok=True)
+            titles = {i: dict(index=i, name=f"title_t{i:02d}.mkv", sec=sec, src=str(i), size=10000)
+                      for i, sec in enumerate([1400, 218, 1420])}
+            self.job._series = dict(store=store, token=token, titles=titles)
+
+            def choose(_):
+                disc = store.view()[0]["discs"][n-1]
+                self.assertEqual(disc["state"], "selecting")
+                self.assertEqual([f["likely_episode"] for f in disc["files"]], [True, False, True])
+                self.assertTrue(all(not f["a"] and f["unresolved"] for f in disc["files"]))
+                store.select_titles(token, [0, 1] if n == 1 else [0])
+
+            with patch.object(worker.time, "sleep", side_effect=choose):
+                worker.preflight(self.job, raw, "auto")
+            for i in self.job._series["selected_indices"]:
+                (raw / titles[i]["name"]).write_bytes(b"selected")
+            with patch.object(worker, "check_video", side_effect=lambda path, sec: sec):
+                self.assertFalse(worker.verify(store, token, raw, config))
+            changes = [dict(index=0, s=n, a=1, b=1)]
+            if n == 1:
+                changes.append(dict(index=1, s=1, a=0, b=0, title="Behind the scenes"))
+                with self.assertRaisesRegex(ValueError, "Finish ripping"):
+                    store.reserve_outputs(token, changes)
+            items.append(dict(disc=n, job=n, changes=changes))
+            self.assertFalse(self.final.exists())
+        duplicate = dict(items[1], changes=[dict(index=0, s=1, a=1, b=1)])
+        with self.assertRaisesRegex(ValueError, "same episode"):
+            store.prepare_names(key, [items[0], duplicate])
+        previews = store.prepare_names(key, items)
+        self.assertEqual(previews[1], ["Show-S02E01.mkv"])
+        self.assertIn("Featurettes/Disc-01-T01", previews[0][1])
+        with self.assertRaisesRegex(ValueError, "together"):
+            store.reserve_outputs(token, duplicate["changes"])
+        with patch.object(worker, "process_identity", return_value=[1, 1]):
+            for item in items:
+                worker.publish(store, (key, item["disc"], item["job"]), config, item["changes"])
+        self.assertTrue(all((self.final / name).is_file() for names in previews for name in names))
+        self.assertFalse(store.view(key)[0]["active"])
+
     def series_name_verification(self):
         from arm.series_guide import planning
         from arm.series_guide.store import Store

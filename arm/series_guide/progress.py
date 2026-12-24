@@ -9,7 +9,7 @@ from .planning import group_start, position
 
 def exclude_combined(disc):
     """Apply the same conservative selection rule to legacy and new scans."""
-    if disc.get("approved_next"):
+    if disc.get("approved_next") or disc.get("capture"):
         return
     _, combined = split_play_all(disc.get("files", []), disc.get("tracks", []))
     ids = {f["index"] for f in combined}
@@ -20,7 +20,7 @@ def exclude_combined(disc):
 
 
 def suggest_episodes(state, disc):
-    if disc.get("repair"):
+    if disc.get("repair") or disc.get("capture"):
         return
     # A missing episode still occupies its place. A deliberate exclusion or extra does not.
     rows = [f for f in disc.get("files", []) if (not f.get("skip") or f.get("check_error"))
@@ -98,6 +98,12 @@ def annotate(state, raw_root):
                 pass  # Keep exact-name observations if the directory or scan is unavailable.
         for item in disc.get("files", []):
             item["progress"] = observe(item, raw, safe, disc["state"], matched.get(item.get("name")))
+            if disc["state"] == "ripping" and disc.get("writing_index") is not None:
+                progress = item["progress"]
+                if item["index"] == disc["writing_index"]:
+                    progress.update(status="writing", stage="Copying")
+                elif progress["bytes"] is not None:
+                    progress.update(status="unchecked", stage="Written · awaiting verification")
         present = [f for f in disc.get("files", []) if not f.get("skip") and f.get("sec")
                    and f["progress"]["bytes"]]
         if len(present) >= 3 and disc["state"] != "ripping":

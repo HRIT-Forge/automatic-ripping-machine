@@ -69,7 +69,11 @@ function accept(d){
  d.files=rows(active,d);
  d.exact=active.provider==='disc';
  if(d.exact)d.episode_count=d.n;
- const choose=['always','batch'].includes(active.titleReview)||d.episode_count!==d.files.length;
+ if(d.capture){
+  d.typical=active.runtime||1440;d.runtime_source='Series runtime';
+  d.files.forEach((f,i)=>Object.assign(f,{sec:i===2?301:d.typical+i,likely_episode:i!==2,hint:i===2?'Possible extra':'Likely episode',expected_bytes:800000000}));
+ }
+ const choose=['always','batch','capture'].includes(active.titleReview)||d.episode_count!==d.files.length;
  d.state=choose?'selecting':d.exact&&!active.review_all?'verified':'review';
  d.reason=d.exact?'':'Review the suggested episode order, then approve this disc.';
  assign(active);
@@ -100,7 +104,9 @@ window.armSeriesDemo=async(op,p)=>{
  }
  if(op==='start'){
   const discs=[];
-  if(p.key==='map')for(const sel of p.selection){let [s,d]=sel.split('.').map(Number);discs.push(newDisc(discs.length+1,s,d,1+(d-1)*4));}
+  if(p.titleReview==='capture'){
+   for(let i=1;i<=p.total;i++)discs.push({...newDisc(i,1,i),capture:true});
+  }else if(p.key==='map')for(const sel of p.selection){let [s,d]=sel.split('.').map(Number);discs.push(newDisc(discs.length+1,s,d,1+(d-1)*4));}
   else for(const row of p.seasons){
    let first=row.start;
    for(let i=0;i<row.count;i++){
@@ -112,7 +118,7 @@ window.armSeriesDemo=async(op,p)=>{
   }
   if(!p.drives.length||!discs.length||discs.length>300)throw Error('Select your drives and 1–300 discs.');
   const title=p.title||q;
-  active={id:String(++job),titleReview:p.titleReview,title_review:p.titleReview,review_all:p.reviewAll,title,year:p.year,provider:p.key==='map'?'disc':'manual',guide:{},drives:p.drives,
+  active={id:String(++job),runtime:p.runtime,titleReview:p.titleReview,title_review:p.titleReview,review_all:p.reviewAll,title,year:p.year,provider:p.key==='map'?'disc':'manual',guide:{},drives:p.drives,
     active:true,folder:title+(p.year?' ('+p.year+')':''),discs,edition:p.key==='map'?'Sample edition · DVD':'Disc order'};
   history.unshift(active);assign(active);
   const ex=window.armSeriesExample;
@@ -186,7 +192,7 @@ window.armSeriesDemo=async(op,p)=>{
  if(op==='simulate'){
   const label=p.label.toUpperCase(),s=label.match(/(?:SEASON|S)[ _-]*(\d+)/),n=label.match(/(?:DISC|DISK|DVD|BD|D)[ _-]*(\d+)/)||label.match(/^(\d{1,2})$/);
   d.job=++job;d.label=p.label;
-  if(!s||!n||+s[1]!==d.s||+n[1]!==d.d){
+  if(!d.capture&&(!s||!n||+s[1]!==d.s||+n[1]!==d.d)){
    d.state='confirming';d.needs_confirmation=true;
    d.evidence=(!s||!n)?'Check the printed disc.':'The label disagrees with the requested disc. Check the printed disc.';
   }
@@ -194,6 +200,7 @@ window.armSeriesDemo=async(op,p)=>{
    d.evidence='Season and disc match';accept(d);
   }
  }
+ if(op==='prepare_names')return {};
  if(op==='approve_scans'){
   for(const scan of p.scans){
    const disc=active.discs.find(x=>x.id===scan.disc);

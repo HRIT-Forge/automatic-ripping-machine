@@ -5,7 +5,7 @@ import unittest
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "arm"))
-from series_guide.title_selection import needs_review, split_play_all  # noqa: E402
+from series_guide.title_selection import estimate, needs_review, split_play_all  # noqa: E402
 from series_guide import batch, planning, review  # noqa: E402
 
 
@@ -15,6 +15,17 @@ def observations(durations):
 
 
 class Selection(unittest.TestCase):
+    def test_capture_runtime_estimate_is_optional(self):
+        disc = {}
+        files = observations([120, 1410, 1440, 1430, 4350])
+        estimate({}, disc, files)
+        self.assertEqual(disc["typical"], 1430)
+        self.assertEqual([f["likely_episode"] for f in files], [False, True, True, True, False])
+        self.assertTrue(all(f["unresolved"] and not f.get("skip") for f in files))
+        estimate({}, disc, observations([150, 1400, 2700]))
+        self.assertIsNone(disc["typical"])
+        self.assertTrue(needs_review({"title_review": "capture"}, {"episode_count": 3}, [{}]*3))
+
     def test_combined_seasons_finish_out_of_order(self):
         guide = {str(s): {str(n): f"Episode {n}" for n in range(1, size+1)}
                  for s, size in [(1, 6), (2, 22)]}

@@ -194,6 +194,8 @@ def action():
             store.cancel_repair((key, data["disc"], data["job"]))
         elif op == "replace_disc":
             store.request_replacement(key, data)
+        elif op == "prepare_names":
+            return jsonify(names=store.prepare_names(key, data["assignments"]))
         elif op == "approve_scans":
             store.approve_scans(key, data["scans"])
         elif op == "select_titles":

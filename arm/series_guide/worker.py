@@ -72,7 +72,9 @@ def preflight(job, raw, mode):
         raise ValueError("Guided series requires an automatic drive and whole-disc mode (MAXLENGTH 99999).")
     with store.owned(token, {"checking"}) as (session, disc):
         confirmed = disc.get("source") == "user"
-        if confirmed:
+        if disc.get("capture"):
+            evidence = disc["evidence"]
+        elif confirmed:
             # A confirmation covers the displayed volume label only. Still check
             # any independent scanner evidence against the corrected assignment.
             if disc["probe"].casefold() != disc["label"].casefold():
@@ -84,7 +86,7 @@ def preflight(job, raw, mode):
         if any(not t.get("name") or not t.get("sec") for t in observations):
             raise ValueError("Incomplete title information. Retry the disc.")
         selected, skipped = split_play_all(observations, disc["tracks"])
-        batch_scan = session.get("title_review") == "batch" and not disc.get("repair") and not disc.get("retry_source")
+        batch_scan = session.get("title_review") in {"batch", "capture"} and not disc.get("repair") and not disc.get("retry_source")
         if batch_scan:
             selected = observations
         files, confident, note = plan.suggest(session, disc, selected)
@@ -94,12 +96,17 @@ def preflight(job, raw, mode):
                 if f["index"] in combined:
                     f["possible_play_all"] = True
             skipped = []
+        if disc.get("capture"):
+            from .title_selection import estimate
+            estimate(session, disc, files)
+            ctx["capture"] = True
+            confident, note = False, "Check the suggested titles before copying."
         disc["skipped_titles"] = skipped
         if skipped:
             ctx.setdefault("selected_indices", [t["index"] for t in selected])
             note += " Skipped a likely Play All title before copying; confirm episode order during review."
             confident = False
-        if not confident and session["provider"] == "disc":
+        if not disc.get("capture") and not confident and session["provider"] == "disc":
             # A complete signature belonging to a different disc is a stronger signal than a label.
             for other in session["discs"]:
                 if other is disc:
@@ -197,6 +204,9 @@ def verify(store, token, raw_path, config, accept_partial=False):
         if errors or unlisted or not any(not f.get("skip") for f in disc["files"]):
             disc.update(state="blocked", reason=snapshot["check_summary"])
             problem = snapshot["check_summary"]
+        elif disc.get("capture") and not disc.get("repair"):
+            disc.update(state="review", reason="Verified in RAW. Name files after all discs are ripped.")
+            plan.assign(state)
         elif (not accept_partial and disc.get("approved_next") and state.get("title_review") == "batch"
               and not disc.get("repair") and not any(f.get("skip") or f.get("scan_name") for f in disc["files"])):
             plan.naming(state, disc, disc["files"])
@@ -376,7 +386,8 @@ def run(job, config):
             medium = plan.disc_media(disc, session["media"])
             if medium != "any" and job.disctype != {"bd": "bluray", "dvd": "dvd"}[medium]:
                 raise ValueError("Disc format differs from the planned DVD or Blu-ray. Check the printed disc.")
-            title = f'{session["title"]} S{disc["s"]:02d}D{disc["d"]:02d}'
+            title = (f'{session["title"]} Disc {disc["d"]:02d}' if disc.get("capture")
+                     else f'{session["title"]} S{disc["s"]:02d}D{disc["d"]:02d}')
         if job.config.MAINFEATURE or not job.config.SKIP_TRANSCODE or job.config.RIPMETHOD != "mkv":
             raise ValueError("Series needs direct MKV, SKIP_TRANSCODE on and MAINFEATURE off.")
         if not shutil.which("ffprobe"):
@@ -394,7 +405,8 @@ def run(job, config):
             utils.scan_emby()
         else:
             utils.database_updater(dict(path=str(raw), title=title,
-                                        errors="Rip saved in RAW. Approve the disc in Series."), job)
+                                        errors=("Ripped to RAW. Name files after the final disc." if job._series.get("capture")
+                                                else "Rip saved in RAW. Approve the disc in Series.")), job)
         job._series_checked = True
         return True
     except ReplacementRequested:

@@ -135,7 +135,13 @@ def make_session(options, pack, available, bd_drives=None):
     if media not in {"any", "dvd", "bd"}:
         raise ValueError("Choose DVD, Blu-ray or mixed media.")
     discs = []
-    if provider == "disc":
+    capture = options.get("titleReview") == "capture"
+    if capture:
+        if not total:
+            raise ValueError("Enter the total number of discs in box order.")
+        discs = [dict(s=1, d=i, name=f"Disc {i}", capture=True, tracks=[], first=1, first_unknown=True)
+                 for i in range(1, total+1)]
+    elif provider == "disc":
         wanted = options.get("selection", [])
         discs = [dict(x) for x in pack["discs"] if f'{x["s"]}.{x["d"]}' in wanted]
         for disc in discs:
@@ -189,13 +195,16 @@ def make_session(options, pack, available, bd_drives=None):
     if not capable and any(disc_media(d, media) == "bd" for d in discs):
         raise ValueError("Select an available Blu-ray drive for the Blu-ray discs.")
     selection = options.get("titleReview", "mismatch")
-    if selection not in ("mismatch", "always", "batch") or (selection == "batch" and provider == "disc"):
+    if selection not in ("mismatch", "always", "batch", "capture") or (selection == "batch" and provider == "disc"):
         raise ValueError("Choose when to review scanned titles.")
     state = dict(title=title, year=year, folder=series_name(title, year), provider=provider,
                  edition=pack.get("edition") or "Disc order", url=pack.get("url", ""),
                  guide=pack.get("guide", {}), drives=drives, discs=discs, active=True,
                  title_review=selection, review_all=options.get("reviewAll") is not False,
                  total=total, seasonCount=season_count, media=media, bd_drives=capable)
+    if capture:
+        state.update(runtime=integer(options.get("runtime") or pack.get("runtime"), 1, 86400)
+                     if options.get("runtime") or pack.get("runtime") else None, review_all=True)
     assign(state)
     return state
 
@@ -354,7 +363,8 @@ def naming(session, disc, files):
             result.append(stem + "-" + code(row) + ".mkv")
         else:
             title = clean(row["title"] or "Extra", 62)
-            result.append(f'Featurettes/S{disc["s"]:02d}D{disc["d"]:02d}-T{row["index"]:02d} - {title}.mkv')
+            prefix = f'Disc-{disc["d"]:02d}' if disc.get("capture") else f'S{disc["s"]:02d}D{disc["d"]:02d}'
+            result.append(f'Featurettes/{prefix}-T{row["index"]:02d} - {title}.mkv')
     kept = [name for name in result if name is not None]
     if not kept or len(set(kept)) != len(kept):
         raise ValueError("Check the proposed filenames.")

@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 import json
 import re
+from statistics import median
 import unicodedata
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
@@ -187,7 +188,8 @@ def load(option):
         for ep in eps:
             if ep.get("number") and ep.get("season") is not None:
                 seasons.setdefault(str(ep["season"]), {})[str(ep["number"])] = str(ep.get("name") or "")
-        return dict(basic, guide=seasons)
+        lengths = [e["runtime"] for e in eps if e.get("number") and e.get("runtime")]
+        return dict(basic, guide=seasons, runtime=round(median(lengths)*60) if lengths else None)
 
     def read(relative):
         return _read(_path(option["rev"], option["folder"] + "/" + relative))

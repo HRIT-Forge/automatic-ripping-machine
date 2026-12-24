@@ -1,5 +1,33 @@
 # Guided Series setup
 
+## Rip in box order, then name the series
+
+New sessions start with **Total discs**, **Typical episode length** and a drive list.
+Choose the episode guide for season boundaries and a suggested runtime. You can
+also start manually and enter minutes or mm:ss. The physical positions run from
+Disc 1 to the end of the set, including when printed season numbers restart.
+The original labels remain visible. Load the discs in box order.
+
+1. Use guided loading. Each drive scans before copying. The scan lists the titles
+   MakeMKV reports, their durations, estimated sizes and checkboxes. With no
+   runtime supplied, the app looks for a majority of similar durations on that
+   disc. Uncertain titles remain available. Check alternate versions and Play All
+   titles before choosing **Rip selected titles**.
+2. Follow file progress by drive. The percentage compares the bytes currently on
+   disk with the scan estimate. Video and runtime verification follow the copy.
+   Ripped discs stay in RAW while other bays continue. Resolve failed discs or
+   explicitly accept verified partial results before continuing.
+3. Once every disc is accounted for, choose **Name series**. Auto follows captured
+   disc and title order through the episode guide. Without a guide, set the first
+   episode of each new season explicitly. Use Episode for overrides and ranges,
+   Extra for a bonus and RAW only to exclude a file. Review the full filename list.
+4. **Finalize series** saves one disc at a time. If interrupted, the saved discs
+   and pending assignments remain available. Normal RAW cleanup settings apply
+   only after successful publication. A scan cannot establish episode identity.
+
+**Advanced options** opens the earlier season and disc planning workflow.
+Existing sessions keep their original review method.
+
 ## Portainer development stack
 
 Use a Docker Standalone environment. In **Stacks → Add stack → Git repository**, choose a new stack named `arm-ripper-dev`. Set the source to `https://github.com/HRIT-Forge/automatic-ripping-machine.git`, select `refs/heads/feature/guided-series`, and enter `compose.portainer-dev.yaml` as the Compose path. Leave automatic updates off for manual testing. Use Compose v2 with local build support. The development target builds `hrit-forge/arm-ripper:guided-series-dev` from the selected checkout. Deploying a stack starts a container.
@@ -41,7 +69,7 @@ An exact edition match must still pass the independent title and file checks. Co
 
 ## Review the scan before copying
 
-For an episode guide or a manual plan, **Review scans together** is the default.
+In Advanced options, episode guides and manual plans default to **Review scans together**.
 Enter disc counts for each printed season or group. The scan supplies the title list.
 Once the drives are ready, open **Review scans**. Each checked title takes one episode
 number in disc and scan order. Short or long outliers, likely Play All titles and
