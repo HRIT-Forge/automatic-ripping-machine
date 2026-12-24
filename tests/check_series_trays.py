@@ -87,6 +87,25 @@ class Guide(unittest.TestCase):
                          ("review", 88, "/saved", "VOL1", "Season 7 and 8"))
         self.hardware.assert_called_once()
 
+    def test_labels_follow_position_across_job_changes(self):
+        with self.store.update(self.key) as state:
+            state["title_review"] = "capture"
+            state["discs"][0]["capture"] = True
+        edit = dict(disc=1, s=1, d=1, previous="", label="Season 4 Disc 1")
+        self.store.label_discs(self.key, [edit])
+        before_scan = dict(edit, previous=edit["label"], label="S4 D1", job=None)
+        token = self.store.claim(self.paths[0], 42, "VOL_123")
+        self.store.begin_load(token)
+        self.store.label_discs(self.key, [before_scan])
+        with self.assertRaises(ValueError):
+            self.store.label_discs(self.key, [dict(before_scan, label="Stale")])
+        with self.assertRaises(ValueError):
+            self.store.label_discs(self.key, [dict(edit, d=2, previous="S4 D1")])
+        disc = self.store.view()[0]["discs"][0]
+        self.assertEqual((disc["job"], disc["state"], disc["label"], disc["user_label"]),
+                         (42, "checking", "VOL_123", "S4 D1"))
+        self.hardware.assert_not_called()
+
     def test_manage_bays_without_moving_trays(self):
         with self.store.update(self.key) as state:
             state["title_review"] = "capture"

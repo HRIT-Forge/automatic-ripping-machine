@@ -191,9 +191,9 @@ dialog:has(#scan-review){width:min(800px,96vw)}
 }
 
 .capture-grid{display:grid;grid-template-columns:minmax(210px,26%) minmax(0,1fr);align-items:start;gap:18px;margin-top:16px}
-.capture-queue{max-height:72vh;overflow:auto}
+.capture-queue{max-height:72vh;overflow:auto;overflow-anchor:none;scrollbar-gutter:stable}
 .capture-queue h3{margin:18px}
-.capture-queue .drive{display:grid;grid-template-columns:1fr auto}
+.capture-queue .drive{padding:10px 14px;gap:3px 8px;grid-template-columns:auto minmax(0,1fr)}
 .capture-queue .drive small{grid-column:1/-1}
 .capture-file{padding:14px 20px;border-bottom:1px solid var(--rule);overflow-wrap:anywhere}
 .scan-row b small,.name-file small{display:block;font-weight:400;color:var(--dim)}
@@ -217,7 +217,11 @@ dialog:has(#series-editor,#final-names){width:min(860px,96vw)}
 .disc-label{display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:12px}
 .disc-label small,.mode-help{display:block;margin-top:5px;font-weight:400}
 .disc-identity,.disc-label,.capture-queue .drive{overflow-wrap:anywhere}
-.capture-queue .drive{gap:5px 10px}
 .capture-queue .volume{grid-column:1/-1;font-size:12px;color:#486278}
-.capture-queue small:empty{display:none}
 @media(max-width:600px){.disc-label{grid-template-columns:1fr;padding:10px 0}}
+.capture-queue h4,.capture-queue summary{background:#eef3f5;color:var(--navy);padding:10px 14px;margin:0;font-size:14px;font-weight:650}
+.capture-queue [data-group="attention"] h4{background:#fff3dd;color:#804400}
+.capture-queue summary{cursor:pointer;background:#e4f5ef;color:#135d4f}
+.capture-queue .drive>span:first-of-type{text-align:right;font-size:13px}
+.capture-queue .drive strong{grid-column:1/-1;font-size:14px}
+.capture-queue .drive small{margin:0}

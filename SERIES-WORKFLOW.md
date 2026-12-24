@@ -6,7 +6,13 @@ Choose **Total discs**, **Rip mode** and the drives. Positions follow box order 
 when the printed season numbers restart. **Back** in Advanced options restores
 these choices. Select **Disc labels** to enter the printed names for any position,
 including previous rips. **Edit label** changes just the selected disc. The
-scanned volume stays visible. Labels never change files or disc identification.
+scanned volume stays visible. You can save a label while the scan starts or
+finishes. A concurrent change to the same label still requires review.
+Labels never change files or disc identification.
+
+**Disc order** puts discs needing attention first, followed by in-progress and
+upcoming discs in box order. Expand **Ripped** at the bottom to see completed
+rips. Background refreshes keep your selection and place in the list.
 
 **Manual** waits for **Rip selected titles** on each scan. **Assisted** copies
 uniform scans and pauses for uncertain scans or alternate groups. **Automatic**

@@ -215,3 +215,18 @@ assert.equal(vm.runInContext("number(guideOrder({'2':{'1':'Return'},'1':{'1':'Pi
 assert.equal(vm.runInContext("number(parseCode('S02E03-E04'))",context),'S02E03-E04');
 assert.equal(vm.runInContext("parseCode('S02E04-E01')",context),null);
 console.log('Passed series guide ordering and manual episode range parsing.');
+
+const queueContext=vm.createContext({document:{querySelector:()=>null},window:{}});
+vm.runInContext(helpers+'let active={id:"session"},selected=4,data={drives:[]};'+
+ source.slice(source.indexOf('function queueGroups('),source.indexOf('function captureBoard(')),queueContext);
+const queueDiscs=['review','blocked','selecting','ripping','insert','queued','partial','verified'].map((state,i)=>
+ ({id:i+1,d:i+1,capture:true,state,files:[],user_label:i===0?'<disc>':''}));
+queueDiscs[3].files=[{index:5},{index:9}];
+queueDiscs[3].writing_index=9;
+const queueHTML=queueContext.captureQueue(queueDiscs,d=>d.state);
+assert.deepEqual([...queueHTML.matchAll(/data-disc="(\d+)"/g)].map(m=>+m[1]),[2,3,7,4,5,6,1,8]);
+assert.match(queueHTML,/File 2 of 2/);
+assert.match(queueHTML,/<details data-group="ripped" data-inspection="session\/ripped"><summary>Ripped · 2 of 8/);
+assert.match(queueHTML,/&lt;disc&gt;/);
+assert.deepEqual(queueDiscs.map(d=>d.id),[1,2,3,4,5,6,7,8]);
+console.log('Passed grouped disc order, collapsed rips, active file and unchanged naming order.');

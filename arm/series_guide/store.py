@@ -119,7 +119,9 @@ class Store:
                 raise ValueError("Check the disc labels.")
             for edit in edits:
                 disc = pick(state, edit["disc"])
-                if (disc.get("user_label", "") != edit["previous"] or disc["job"] != edit["job"]
+                # A scan can claim the slot while the label dialog is open.
+                # Check the position and previous text, independent of the job.
+                if (disc.get("user_label", "") != edit["previous"]
                         or disc["d"] != edit["d"] or disc["s"] != edit["s"]):
                     raise ValueError("A disc or label changed. Reopen the labels and try again.")
                 label = edit["label"]

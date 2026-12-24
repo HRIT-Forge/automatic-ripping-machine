@@ -69,7 +69,8 @@ function view(result,focus=0){
  }
  if(!active){landing();return;}
  page='board';dirty=false;renameTargets=null;
- selected=focus||active.discs.find(d=>d.state==='selecting')?.id||active.discs.find(d=>d.state==='blocked')?.id||active.discs.find(d=>d.state==='review')?.id||
+ selected=focus||active.discs.find(d=>d.state==='selecting')?.id||active.discs.find(d=>d.state==='blocked')?.id||
+    (active.title_review==='capture'&&active.discs.find(tracked)?.id)||active.discs.find(d=>d.state==='review')?.id||
     active.discs.find(tracked)?.id||active.discs[0].id;
  board();
 }
@@ -90,8 +91,7 @@ async function poll(){
   }
   const newlyReady=fresh.current?.discs.filter(d=>['selecting','review','verified'].includes(d.state)&&active?.discs.find(old=>old.id===d.id)?.state!==d.state)||[];
   if(renameTargets)message('Saved disc changed elsewhere. Reloaded its current assignments.',true);
-  const incoming=newlyReady.find(d=>d.state==='selecting');
-  view(fresh,active?.title_review==='capture'&&incoming&&current()?.state!=='selecting'?incoming.id:selected);
+  view(fresh,selected);
   if(soundOn&&soundContext&&newlyReady.length){const tone=soundContext.createOscillator(),gain=soundContext.createGain();gain.gain.value=.08;tone.connect(gain);gain.connect(soundContext.destination);tone.start();tone.stop(soundContext.currentTime+.15);}
   continueGuide();
  }catch(err){guideOwner=null;signal(false);if(!active)main.innerHTML='<div class="box blank">'+h(err.message)+' '+btn('refresh','Retry')+'</div>';}
@@ -388,7 +388,59 @@ function captureStatus(d){
 function captureComplete(){
  return active.discs.every(d=>['review','verified','partial'].includes(d.state)&&!d.repair);
 }
+function queueGroups(discs){
+ const attention=[],pending=[],ripped=[];
+ for(const d of discs){
+  if(['blocked','partial','confirming'].includes(d.state)||d.incomplete||
+     (d.state==='selecting'&&!d.selected_titles)||(d.state==='review'&&d.repair))attention.push(d);
+  else if(['review','verified'].includes(d.state))ripped.push(d);
+  else pending.push(d);
+ }
+ return {attention,pending,ripped};
+}
+function captureQueue(discs,label){
+ const {attention,pending,ripped}=queueGroups(discs);
+ const row=d=>{
+  const writing=d.state==='ripping'&&d.files.find(f=>d.writing_index!=null?f.index===d.writing_index:f.progress?.status==='writing');
+  const file=writing?'File '+(d.files.indexOf(writing)+1)+' of '+d.files.length:d.files.length?d.files.length+' titles':'';
+  const info=[d.drive?badge(d.drive):'',file].filter(Boolean).join(' · ');
+  const state=d.incomplete&&d.state==='review'?'Check gaps':label(d);
+  return btn('select','<b>'+discName(d)+'</b><span>'+h(state)+'</span>'+
+   (d.user_label?'<strong>'+h(d.user_label)+'</strong>':'')+
+   (info?'<small>'+h(info)+'</small>':'')+
+   (d.label||d.probe||d.attempts?.length?'<span class="volume">'+h(volume(d))+'</span>':''),
+   'drive '+(selected===d.id?'selected':''),'data-disc="'+d.id+'" aria-pressed="'+(selected===d.id)+'"');
+ };
+ const group=(heading,rows,kind)=>rows.length?'<div data-group="'+kind+'"><h4>'+heading+' · '+rows.length+'</h4>'+rows.map(row).join('')+'</div>':'';
+ return '<section class="box capture-queue" data-session="'+h(active.id)+'"><h3>Disc order</h3>'+
+  group('Needs attention',attention,'attention')+group('In progress &amp; upcoming',pending,'pending')+
+  (ripped.length?'<details data-group="ripped" data-inspection="'+h(active.id)+'/ripped"><summary>Ripped · '+ripped.length+' of '+discs.length+'</summary>'+
+   ripped.map(row).join('')+'</details>':'')+'</section>';
+}
+// Preserve the visible disc even when rows above it finish or change height.
+function queuePosition(){
+ const queue=$('.capture-queue');
+ if(!queue||queue.dataset.session!==String(active.id))return null;
+ const top=queue.getBoundingClientRect().top,focus=document.activeElement;
+ const rows=Array.from(queue.querySelectorAll('[data-disc]')).filter(el=>el.getClientRects().length);
+ const anchors=rows.map(el=>({id:el.dataset.disc,group:el.parentElement.dataset.group,rect:el.getBoundingClientRect()}))
+  .filter(a=>a.rect.bottom>top&&a.rect.top<top+queue.clientHeight);
+ return {scroll:queue.scrollTop,top,anchors,focus:queue.contains(focus)?focus.dataset.disc||'summary':null};
+}
+function restoreQueue(pos){
+ if(!pos)return;
+ const queue=$('.capture-queue'),row=id=>queue.querySelector('[data-disc="'+id+'"]');
+ if(pos.scroll){
+  const anchor=pos.anchors.find(a=>row(a.id)?.parentElement.dataset.group===a.group);
+  queue.scrollTop=anchor?row(anchor.id).getBoundingClientRect().top-queue.getBoundingClientRect().top-(anchor.rect.top-pos.top):pos.scroll;
+ }
+ if(pos.focus){
+  const el=pos.focus==='summary'?queue.querySelector('summary'):row(pos.focus);
+  if(el?.getClientRects().length)el.focus({preventScroll:true});
+ }
+}
 function captureBoard(keep){
+ const position=queuePosition();
  const discs=active.discs,ripped=discs.filter(d=>['review','verified','partial'].includes(d.state));
  const ready=readyScans(),next=ready[0],complete=captureComplete();
  const old=keep?$('#detail'):null;
@@ -404,11 +456,9 @@ function captureBoard(keep){
     btn('select',h(badge(d.drive)+' · '+discName(d)),'primary','data-disc="'+d.id+'"')).join('')+'</div></div>':'')+
   (complete?'<div class="box next-action"><div><h2>All discs accounted for</h2><p>Review episodes, extras and final filenames.</p></div>'+btn('nameSeries','Name series','primary')+'</div>':loadingPanel())+
   discs.filter(d=>d.id!==selected&&['ripping','verifying'].includes(d.state)).map(d=>'<details class="box capture-other" data-inspection="'+h(active.id+'/copy/'+d.id)+'"><summary>'+h(identity(d)+' · '+badge(d.drive)+' · '+label(d))+'</summary>'+captureStatus(d)+'</details>').join('')+
-  '<div class="capture-grid"><section class="box capture-queue"><h3>Disc order</h3>'+discs.map(d=>
-   btn('select','<b>'+discName(d)+'</b><span>'+h(label(d))+'</span><small>'+h(d.user_label||'')+'</small><span class="volume">'+h(volume(d))+'</span><small>'+h(d.drive?badge(d.drive):'')+(d.files.length?' · '+d.files.length+' titles':'')+'</small>',
-   'drive '+(selected===d.id?'selected':''),'data-disc="'+d.id+'"')).join('')+'</section><section class="box" id="detail"></section></div>';
+  '<div class="capture-grid">'+captureQueue(discs,label)+'<section class="box" id="detail"></section></div>';
  if(old)$('#detail').replaceWith(old);else detail();
- restoreExpanded();nextPrompt();
+ restoreExpanded();restoreQueue(position);nextPrompt();
 }
 
 function configure(){
@@ -582,7 +632,7 @@ function loadingPanel(){
 }
 function applyLoadingResult(result){
  if(dirty||renameTargets){data=result;active=data.current;last=JSON.stringify(result);board(true);}
- else view(result,result.current?.loading?.queue[0]||selected);
+ else view(result,active?.title_review==='capture'?selected:result.current?.loading?.queue[0]||selected);
 }
 async function openNextTray(d=loadingDisc(),switchGuide=false){
  if(!d||d.state!=='insert'||document.hidden||modal.open)return;
@@ -1263,7 +1313,7 @@ document.addEventListener('click',event=>{
   case 'saveLabels':{
    const edits=$$('input[data-label]').map(input=>{
     const d=active.discs.find(x=>x.id===Number(input.dataset.label));
-    return {disc:d.id,s:d.s,d:d.d,job:d.job,previous:d.user_label||'',label:input.value.trim()};
+    return {disc:d.id,s:d.s,d:d.d,previous:d.user_label||'',label:input.value.trim()};
    }).filter(e=>e.previous!==e.label);
    const result=edits.length?await api('label_discs',{id,edits}):null;
    modal.close();
