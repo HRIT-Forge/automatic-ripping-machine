@@ -106,27 +106,116 @@ class Guide(unittest.TestCase):
                          (42, "checking", "VOL_123", "S4 D1"))
         self.hardware.assert_not_called()
 
-    def test_manage_bays_without_moving_trays(self):
+    def capture_session(self):
+        self.store.pause(self.key, False, [])
+        options = dict(title="Show", drives=self.paths, titleReview="capture", total=10)
+        state = planning.make_session(options, dict(provider="manual"), self.paths)
+        self.key = self.store.start(state)["id"]
+
+    def test_upgrade_disc_order_session_ignores_empty_reservations(self):
+        self.capture_session()
         with self.store.update(self.key) as state:
-            state["title_review"] = "capture"
-            state["discs"][2].update(state="ripping", job=30)
-        self.request(1)
+            state.pop("free_bays")
+            for d in state["discs"][:3]:
+                d.update(state="review", job=d["id"]+40, user_label=str(d["id"]))
+            for i, path in enumerate(reversed(self.paths), 4):
+                state["discs"][i].update(state="insert", drive=path)
+        self.store.recover(lambda _: False)
+        discs = self.store.view()[0]["discs"]
+        self.assertEqual([(d["d"], d["drive"]) for d in discs if d["state"] == "insert"], [(4, self.paths[0])])
+        self.assertEqual([d["job"] for d in discs[:3]], [41, 42, 43])
+        self.assertEqual(self.store.claim(self.paths[-1], 99, "D4")[1], 4)
+        self.hardware.assert_not_called()
+
+    def test_guided_first_pass_then_free_order_and_any_bay(self):
+        self.capture_session()
+        tokens = []
+        for i, path in enumerate(self.paths, 1):
+            run = self.loading()
+            self.request(i, run["run"] if run else None)
+            token = self.store.claim(path, 40+i, f"VOL{i}")
+            self.assertEqual(token[1], i)
+            self.assertFalse(self.store.begin_load(token))
+            tokens.append(token)
+        self.assertIsNone(self.loading())
+        self.assertEqual(self.hardware.call_args_list, [call(p) for p in self.paths])
+        for i in [2, 0, 1]:
+            with self.store.owned(tokens[i], {"checking"}) as (state, disc):
+                disc.update(state="review")
+                planning.assign(state)
+        state = self.store.view()[0]
+        self.assertEqual(state["free_bays"], [self.paths[i] for i in [2, 0, 1]])
+        self.assertEqual(state["discs"][3]["drive"], self.paths[2])
+        self.assertEqual(sum(d["state"] == "insert" for d in state["discs"]), 1)
+        self.request(4)
+        token = self.store.claim(self.paths[1], 44, "VOL4")
+        self.assertEqual(token[1], 4)
+        self.assertFalse(self.store.begin_load(token))
+        self.assertIsNone(self.loading())
+        with self.assertRaises(ValueError):
+            self.store.claim(self.paths[1], 45, "duplicate")
+        self.assertEqual(self.store.claim(self.paths[2], 46, "VOL5")[1], 5)
+
+    def test_concurrent_capture_uses_consecutive_positions(self):
+        self.capture_session()
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            tokens = list(pool.map(lambda i: self.store.claim(self.paths[i], 70+i, str(i)), [2, 1, 0]))
+        self.assertEqual(sorted(t[1] for t in tokens), [1, 2, 3])
+        for token in tokens:
+            self.assertFalse(self.store.begin_load(token))
+
+    def test_retry_keeps_slot_and_does_not_skip_next(self):
+        self.capture_session()
+        token = self.store.claim(self.paths[2], 55, "A")
+        self.store.blocked(token, "failed")
+        self.store.retry(*token, lambda: self.drives, "all", self.paths[0])
+        self.assertEqual(self.store.claim(self.paths[2], 56, "B")[1], 2)
+        retry = self.store.claim(self.paths[0], 57, "A")
+        self.assertEqual(retry[1], 1)
+        self.assertFalse(self.store.begin_load(retry))
+        self.assertEqual(self.store.claim(self.paths[1], 58, "C")[1], 3)
+
+    def test_reorder_preserves_job_identity_and_files(self):
+        self.capture_session()
+        token = self.store.claim(self.paths[1], 54, "VOL")
+        request = dict(disc=1, position=2, order=[[i, 54 if i == 1 else None] for i in range(1, 11)])
+        with self.assertRaises(ValueError):
+            self.store.reorder(self.key, request)
+        with self.store.owned(token, {"checking"}) as (state, disc):
+            disc.update(state="review", raw="/saved", user_label="Printed", files=[dict(name="title.mkv")])
+            planning.assign(state)
+        self.store.reorder(self.key, request)
+        with self.store.owned(token, {"review"}) as (state, disc):
+            self.assertEqual((disc["d"], disc["label"], disc["user_label"], disc["raw"], disc["files"][0]["name"]),
+                             (2, "VOL", "Printed", "/saved", "title.mkv"))
+            self.assertEqual(state["discs"][0]["state"], "insert")
+        with self.assertRaises(ValueError):
+            self.store.reorder(self.key, request)
+        self.assertEqual(self.store.claim(self.paths[0], 55, "Other")[1], 2)
+        self.hardware.assert_not_called()
+
+    def test_manage_bays_without_moving_trays(self):
+        self.capture_session()
+        a, b, c = self.paths
+        self.store.claim(c, 30, "VOL")
+        self.request(2)
+
         def change(**kw):
             self.store.change_bay(self.key, kw, lambda: self.drives)
-        a, b, c = self.paths
+
         with self.assertRaises(ValueError):
-            change(drive=a, disc=1, target=c, action="move", run=self.loading()["run"])
-        change(drive=a, disc=1, target=b, other=2, action="move", run=self.loading()["run"])
+            change(drive=a, disc=2, target=c, action="move", run=self.loading()["run"])
+        change(drive=a, disc=2, target=b, action="move", run=self.loading()["run"])
         self.assertIsNone(self.loading())
-        change(drive=a, disc=2, action="disable")
+        self.assertEqual(self.store.view()[0]["discs"][1]["drive"], b)
+        change(drive=b, disc=2, action="disable")
         state = self.store.view()[0]
-        self.assertEqual([d["drive"] for d in state["discs"]], [b, None, c, "", ""])
-        self.assertEqual(state["discs"][2]["state"], "ripping")
+        self.assertEqual(state["discs"][1]["drive"], a)
+        self.assertEqual(state["discs"][0]["job"], 30)
         with self.assertRaises(ValueError):
-            self.store.claim(a, 100, "wrong")
-        change(drive=a, action="enable")
-        change(drive=a, disc=2, action="skip")
-        self.assertEqual(self.store.view()[0]["discs"][3]["drive"], a)
+            self.store.claim(b, 100, "wrong")
+        change(drive=b, action="enable")
+        self.assertEqual(self.store.claim(b, 101, "next")[1], 2)
         self.hardware.assert_called_once()
 
     def loading(self):

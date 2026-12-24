@@ -1,6 +1,7 @@
 """Authenticated, CSRF-protected Series workspace."""
 import logging
 import os
+import re
 
 from flask import Blueprint, Response, jsonify, render_template, request
 from flask_login import login_required
@@ -9,7 +10,7 @@ import arm.config.config as cfg
 from arm.models.job import Job
 from arm.models.system_drives import SystemDrives
 from arm.series_guide import advisor, catalog, dev_profile, planning, progress, recovery, rename, report, review, worker
-from arm.series_guide.store import Store
+from arm.series_guide.store import Store, pick
 from arm.ui import db
 
 route_series = Blueprint("series", __name__)
@@ -119,6 +120,13 @@ def _start(store, data):
             cfg.arm_config["MAINFEATURE"] or int(cfg.arm_config["MAXLENGTH"]) <= 99998):
         raise ValueError("Use automatic MKV, SKIP_TRANSCODE on, MAINFEATURE off and MAXLENGTH 99999.")
     drives = [d for d in inventory() if not d["busy"] and (data.get("media") != "bd" or d["bd"])]
+    if data.get("titleReview") == "capture":
+        def bay_number(row):
+            match = re.match(r"Bay\s+(\d+)\b", row["name"], re.I)
+            return int(match[1]) if match else 1000
+        drives.sort(key=bay_number)
+        paths = [d["path"] for d in drives]
+        data["drives"] = sorted(data["drives"], key=paths.index)
     available = [d["path"] for d in drives]
     capable = [d["path"] for d in drives if d["bd"]]
     return store.start(planning.make_session(data, pack, available, capable))["id"]
@@ -155,7 +163,7 @@ def _recovery_action(op, store, key, data):
         if mode == "missing" and disc["state"] == "blocked":
             recovery.recheck(store, token, cfg.arm_config)
             current, _ = store.view(key)
-            if current["discs"][int(data["disc"])-1]["state"] == "review":
+            if pick(current, data["disc"])["state"] == "review":
                 return jsonify(snapshot(store, key))
         store.retry(*token, inventory, mode, data.get("drive"))
     return None
@@ -185,6 +193,8 @@ def action():
             store.pause(key, op == "resume", [d["path"] for d in inventory() if not d["busy"]])
         elif op == "label_discs":
             store.label_discs(key, data["edits"])
+        elif op == "reorder":
+            store.reorder(key, data)
         elif op == "change_bay":
             store.change_bay(key, data, inventory)
         elif op == "rip_mode":

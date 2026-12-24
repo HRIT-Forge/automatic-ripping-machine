@@ -17,15 +17,26 @@ rips. Background refreshes keep your selection and place in the list.
 **Manual** waits for **Rip selected titles** on each scan. **Assisted** copies
 uniform scans and pauses for uncertain scans or alternate groups. **Automatic**
 copies every scanned title including extras, alternate versions and Play All.
-MakeMKV's configured minimum still applies. Existing disc-order sessions default
-to Manual. Changing the mode applies to upcoming scans. Finish any waiting
+MakeMKV's configured minimum still applies. New setups suggest Assisted. Existing sessions
+keep their current mode. Changing the mode applies to upcoming scans. Finish any waiting
 selections separately.
 
 After a restart, open the existing session. Resume if paused and check each
-tray before restarting guided loading. **Manage bays** can move a pending disc
-to another empty bay, defer a disc, or disable a bay for this session. Moving
-to a bay with a pending assignment returns that assignment to the queue.
-Changes stop the loading guide without moving hardware or stopping jobs.
+tray before restarting guided loading. **Manage bays** changes the suggested
+tray or disables a bay without moving hardware or stopping jobs.
+
+The guide suggests selected bays in ascending numerical order, then offers
+them as they become free. Insert the next new disc in any free selected bay.
+Wait for ARM to detect it before loading the next one. Detection order sets
+box order, so simultaneous insertions may need a correction. Loading another
+bay manually stops the current tray guide. A retry keeps its position and
+reserves only the chosen retry bay.
+
+Use **Change disc order** while idle, before preparing filenames. Select the
+disc and destination position. Intervening discs shift one place. Labels, job
+history and RAW paths stay with their original disc. The original job history
+may display the position recorded at rip time. The corrected order controls
+episode numbering.
 
 1. Load discs as prompted. The scan uses similar runtimes on the current disc
    first, then earlier scans or guide estimates. All scanned titles remain
@@ -68,7 +79,7 @@ The six numbered labels match. Bay 3 and bay 8 both report `TAXI`. Confirm their
 
 The proposed season counts are 3, 4, 4, 3 and 3. The sample covers the first eight positions. Confirm the remaining nine positions against the packaging. The preview uses the published episode totals to check the inventory. It contains no scanned episode titles.
 
-## One tray at a time
+## Advanced setup and one tray at a time
 
 The server uses the selected ARM drives and their configured names. With the selected trays empty, choose **Start guided loading**. ARM requests the first tray, waits for a disc in that drive, and checks the label. A matching label or an explicit confirmation releases the next tray. Another drive's insertion cannot advance this step. A correct tray alone cannot establish which disc you inserted.
 

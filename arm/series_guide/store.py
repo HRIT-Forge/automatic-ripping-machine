@@ -14,8 +14,8 @@ class ReplacementRequested(Exception):
 
 
 def pick(state, number):
-    index = plan.integer(number, 1, len(state["discs"])) - 1
-    return state["discs"][index]
+    identity = plan.integer(number, 1, len(state["discs"]))
+    return next(d for d in state["discs"] if d["id"] == identity)
 
 
 def advance_loading(state, disc):
@@ -24,6 +24,10 @@ def advance_loading(state, disc):
     if run and run["queue"][0] == disc["id"]:
         run["queue"].pop(0)
         run["tray"] = None
+        if run.get("follow"):
+            following = plan.next_capture(state)
+            if following and following["state"] == "insert":
+                run["queue"] = [following["id"]]
         if not run["queue"]:
             state.pop("loading")
 
@@ -131,6 +135,25 @@ class Store:
                 if disc.get("repair"):
                     disc["repair"]["original"]["user_label"] = label.strip()
 
+    def reorder(self, key, request):
+        """Move a record in box order. Its immutable id still owns the job and RAW files."""
+        with self.update(key) as state:
+            discs = state["discs"]
+            if (state.get("title_review") != "capture" or state.get("loading")
+                    or any(d["state"] in plan.BUSY or d.get("repair") or d.get("draft")
+                           or d.get("saved_names") or d["state"] in ("verified", "partial")
+                           or (d["state"] == "insert" and d.get("attempts")) for d in discs)):
+                raise ValueError("Stop guiding and finish active jobs before reordering unfinalized discs.")
+            if request["order"] != [[d["id"], d["job"]] for d in discs]:
+                raise ValueError("The disc order changed. Reopen the list.")
+            source = pick(state, request["disc"])
+            target = plan.integer(request["position"], 1, len(discs))
+            discs.remove(source)
+            discs.insert(target-1, source)
+            for i, d in enumerate(discs, 1):
+                d.update(d=i, name=f"Disc {i}")
+            plan.assign(state)
+
     def change_bay(self, key, request, inventory):
         """Change pending assignments only. Never move hardware or disturb a running job."""
         with self.update(key) as state:
@@ -145,6 +168,8 @@ class Store:
             disc = pending.get(path)
             if (disc or {}).get("id") != request.get("disc") or path in occupied:
                 raise ValueError("This bay changed or has a job. Check its current status.")
+            if disc and disc.get("attempts"):
+                raise ValueError("Use the retry controls to change a recovery bay.")
             if action == "enable":
                 if path not in disabled or path not in live or live[path]["busy"]:
                     raise ValueError("This bay is unavailable.")
@@ -164,16 +189,12 @@ class Store:
                         or (plan.disc_media(disc, state["media"]) == "bd" and not live[target]["bd"])):
                     raise ValueError("Choose an available compatible bay.")
                 if other:
-                    other.update(state="queued", drive=None)
-                disc["drive"] = target
-            elif action == "skip" and disc:
-                disc.update(state="queued", drive=None, deferred=True)
+                    raise ValueError("This bay is waiting for a retry.")
+                state["free_bays"] = [target] + [p for p in state.get("free_bays", []) if p != target]
             else:
                 raise ValueError("Select a pending disc or an available bay.")
             state.pop("loading", None)
             plan.assign(state)
-            if action == "skip" and disc.get("drive") == path:
-                raise ValueError("No other queued discs. Move this disc to an available bay instead.")
 
     def open_next(self, key, request, inventory):
         """An explicit POST opens one tray. Reading the dashboard never moves hardware."""
@@ -210,6 +231,9 @@ class Store:
             if (path not in state["drives"] or len(drives) != 1 or drives[0]["busy"]
                     or (plan.disc_media(disc, state.get("media")) == "bd" and not drives[0]["bd"])):
                 raise ValueError("The requested drive is no longer available.")
+            if disc.get("capture"):
+                run["queue"] = [disc["id"]]
+                run["follow"] = not disc.get("attempts")
             run["tray"] = tray.open_empty(path)
 
     def stop_loading(self, key, run_id):
@@ -237,6 +261,8 @@ class Store:
                         disc.update(state="blocked", reason="Worker stopped. Check the disc and any RAW files first.")
                     disc.pop("owner", None)
                     changed = True
+                if state.get("title_review") == "capture" and "free_bays" not in state:
+                    changed = True
                 if changed:
                     state.pop("loading", None)
                     plan.assign(state)
@@ -253,10 +279,19 @@ class Store:
             if drive not in state["drives"]:
                 return None
             disc = next((d for d in state["discs"] if d["state"] == "insert" and d["drive"] == drive), None)
+            if state.get("title_review") == "capture" and not (disc and disc.get("attempts")):
+                plan.assign(state)
+                disc = plan.next_capture(state)
+                if drive not in state["free_bays"] or not disc or not plan.compatible(state, disc, drive):
+                    raise ValueError("No fresh disc requested in this bay. Check Series.")
+                if drive != disc["drive"] and (state.get("loading") or {}).get("follow"):
+                    # Manual insertion elsewhere ends the guide without moving any tray.
+                    state.pop("loading")
+                disc["drive"] = drive
             if not disc:
                 raise ValueError("No disc requested in this series drive. Check the Series screen.")
             loading = state.get("loading")
-            if loading and disc["id"] != loading["queue"][0]:
+            if loading and not disc.get("capture") and disc["id"] != loading["queue"][0]:
                 # A disc in another drive must never satisfy the open tray.
                 disc["out_of_turn"] = True
                 if disc["id"] in loading["queue"]:
@@ -264,6 +299,8 @@ class Store:
             disc.pop("deferred", None)
             disc.update(state="checking", job=job, label=label or "", evidence="", reason="", probe="", raw="",
                         owner=owner)
+            if disc.get("capture"):
+                plan.assign(state)
             self._save(db, state)
             return state["id"], disc["id"], job
 
@@ -326,6 +363,9 @@ class Store:
                 raise ValueError("The selected bay is unavailable or cannot read this disc. Choose another bay.")
             # This explicit retry may eject the failed disc, but never a live job.
             # A failed hardware operation leaves the blocked attempt intact.
+            if disc.get("capture") and any(d is not disc and d["state"] == "insert" and d["drive"] == path
+                                           and d.get("attempts") for d in state["discs"]):
+                raise ValueError("That bay is reserved for another retry.")
             opened = (tray.eject_rejected(path) if path == disc["drive"] and disc["state"] != "partial"
                       else tray.open_empty(path))
             for other in state["discs"]:
@@ -344,6 +384,8 @@ class Store:
                         label="", evidence="", files=[], job=None, raw="", probe="", owner=None,
                         source="", needs_confirmation=False, skipped_titles=[], incomplete=False, selected_titles=None)
             state["loading"] = dict(run=secrets.token_hex(12), queue=[disc["id"]], tray=opened)
+            if disc.get("capture"):
+                plan.assign(state)
 
     def cancel_repair(self, token):
         with self.owned(token, {"insert", "blocked", "review"}) as (state, disc):

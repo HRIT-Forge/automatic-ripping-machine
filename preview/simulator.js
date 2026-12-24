@@ -14,6 +14,16 @@ function newDisc(id,s,d,first=1,n=4){
 }
 function assign(x){
  if(!x.active)return;
+ if(x.title_review==='capture'){
+  const available=x.drives.filter(p=>!x.disabled_drives?.includes(p)&&!x.discs.some(d=>d.drive===p&&
+    !['review','verified','queued','insert'].includes(d.state)));
+  x.free_bays=[...new Set([...(x.free_bays||[]).filter(p=>available.includes(p)),...available])];
+  for(const d of x.discs)if(d.state==='insert')Object.assign(d,{drive:'',state:'queued'});
+  const next=x.discs.find(d=>d.state==='queued');
+  if(next&&x.free_bays.length)Object.assign(next,{drive:x.free_bays[0],state:'insert'});
+  if(x.discs.every(d=>d.state==='verified'))x.active=false;
+  return;
+ }
  for(const path of x.drives){
   if(x.disabled_drives?.includes(path))continue;
   if(x.discs.some(d=>d.drive===path&&['insert','blocked','selecting','ripping','confirming','identified'].includes(d.state)))continue;
@@ -138,6 +148,10 @@ window.armSeriesDemo=async(op,p)=>{
  }
  if(!active)return snapshot();
  const d=active.discs.find(x=>x.id===p.disc);
+ if(op==='reorder'){
+  active.discs.splice(active.discs.indexOf(d),1);active.discs.splice(p.position-1,0,d);
+  active.discs.forEach((disc,i)=>disc.d=i+1);assign(active);
+ }
  if(op==='label_discs')for(const edit of p.edits)active.discs.find(x=>x.id===edit.disc).user_label=edit.label;
  if(op==='rip_mode')active.rip_mode=p.mode;
  if(op==='change_bay'){
@@ -147,7 +161,7 @@ window.armSeriesDemo=async(op,p)=>{
   if(p.action==='move'){
    const other=active.discs.find(x=>x.id===p.other);
    if(other)Object.assign(other,{state:'queued',drive:null});
-   d.drive=p.target;
+   d.drive=p.target;active.free_bays=[p.target,...(active.free_bays||[])];
   }else if(d)Object.assign(d,{state:'queued',drive:null,deferred:p.action==='skip'});
   assign(active);
  }

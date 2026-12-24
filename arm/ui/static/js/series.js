@@ -334,27 +334,40 @@ function modeField(mode){
 }
 function labelEditor(list){
  showDialog('Disc labels','<p>Enter what’s printed on each disc. Labels stay with the box position and leave files and volume names unchanged.</p>'+
-  list.map(d=>'<label class="disc-label"><span><b>'+discName(d)+'</b> · '+h(d.drive?badge(d.drive):status[d.state])+
+  list.map(d=>'<label class="disc-label"><span><b>'+discName(d)+'</b> · '+h(d.state==='insert'&&!d.attempts?.length?'Next disc':d.drive?badge(d.drive):status[d.state])+
    '<small>'+h(volume(d))+' · '+(d.state==='review'?'Ripped':status[d.state])+'</small></span>'+
    '<input aria-label="Label for '+discName(d)+'" data-label="'+d.id+'" maxlength="120" placeholder="Season 3 Disc 1" value="'+h(d.user_label)+'"></label>').join('')+
   '<div class="scan-footer">'+btn('saveLabels','Save labels','primary')+btn('close','Cancel')+'</div>');
  modal.scrollTop=0;
+}
+function orderEditor(){
+ if(active.loading)throw Error('Stop guiding before changing box order.');
+ if(active.discs.some(d=>!['review','queued','insert','blocked'].includes(d.state)||d.repair||
+    (d.state==='insert'&&d.attempts?.length)))throw Error('Finish active jobs and retries before changing box order.');
+ if(active.discs.some(d=>d.draft||d.saved_names))throw Error('Order is locked after preparing final names.');
+ const options=active.discs.map(d=>'<option value="'+d.id+'" '+(d.id===selected?'selected':'')+'>'+
+  h([discName(d),d.user_label,d.label||d.probe||status[d.state]].filter(Boolean).join(' · '))+'</option>').join('');
+ showDialog('Change disc order','<label>Move disc<select id="move-disc">'+options+'</select></label>'+
+  '<label>To box position<select id="move-position">'+active.discs.map(d=>'<option value="'+d.d+'" '+
+  (d.id===selected?'selected':'')+'>'+discName(d)+'</option>').join('')+'</select></label>'+
+  '<p>Discs between the two positions shift by one. Labels and files stay with their disc. RAW filenames stay unchanged.</p>'+
+  btn('saveOrder','Move disc','primary')+btn('close','Cancel'));
 }
 function bayEditor(){
  const pending=p=>active.discs.find(d=>d.drive===p&&d.state==='insert');
  const occupied=p=>active.discs.find(d=>d.drive===p&&!['insert','queued','review','partial','verified'].includes(d.state));
  const disabled=p=>active.disabled_drives?.includes(p);
  const free=p=>driveInfo(p)&&!driveInfo(p).busy&&!driveInfo(p).offline;
- showDialog('Manage bays','<p>Changes stop guided loading. Check that affected trays are empty before restarting. Running jobs keep going. Disabling a bay returns its pending disc to the queue.</p>'+
+ showDialog('Manage bays','<p>Use any free selected bay for the next disc. Move changes the suggested tray. A retry keeps its chosen bay. Changes stop guided loading without moving trays.</p>'+
  active.drives.map((p,i)=>{
   const d=pending(p),job=occupied(p);
-  const targets=active.drives.filter(t=>t!==p&&free(t)&&!disabled(t)&&!occupied(t)&&(active.media!=='bd'||driveInfo(t).bd));
+  const targets=active.drives.filter(t=>t!==p&&free(t)&&!pending(t)&&!disabled(t)&&!occupied(t)&&(active.media!=='bd'||driveInfo(t).bd));
   const action=(a,text)=>btn('bayAction',text,'small','data-bay="'+i+'" data-op="'+a+'"');
   return '<section class="bay-edit"><b>'+h(drive(p))+'</b> · '+(disabled(p)?'Disabled':job?status[job.state]:d?discName(d):'Idle')+
-   (!driveInfo(p)||driveInfo(p).offline?' · Offline':'')+'<div class="buttons">'+(job?'':disabled(p)?(free(p)?action('enable','Enable'):''):
+   (!driveInfo(p)||driveInfo(p).offline?' · Offline':'')+'<div class="buttons">'+(job||d?.attempts?.length?'':disabled(p)?(free(p)?action('enable','Enable'):''):
     (d&&targets.length?'<select aria-label="Move '+discName(d)+' to">'+targets.map(t=>'<option value="'+h(t)+'">'+h(badge(t))+
       (pending(t)?' · requeue '+discName(pending(t)):'')+'</option>').join('')+'</select>'+action('move','Move'):'')+
-    (d&&active.discs.some(x=>x.state==='queued')?action('skip','Defer disc'):'')+action('disable','Disable bay'))+'</div></section>';
+    action('disable','Disable bay'))+'</div></section>';
  }).join(''));
 }
 function captureSetup(){
@@ -364,7 +377,7 @@ function captureSetup(){
  main.innerHTML='<section class="box setup"><div class="eyebrow">Disc order</div><h1>'+h(pack.title)+' '+h(pack.year)+'</h1>'+
   '<p class="sub">'+(count?count+' episodes in the guide. ':'')+'Load discs in box order. Choose how to handle scanned titles. Name the series after the last disc.</p>'+
   '<form id="capture"><div class="fields">'+field('Total discs','total',details.total||pack.discs?.length||'',1,300)+
-  modeField(captureDefaults?.mode||'manual')+'</div>'+
+  modeField(captureDefaults?.mode||'assisted')+'</div>'+
   '<p class="sub">MakeMKV minimum title length · '+duration(data.minimum)+'</p>'+
   '<h2>Drives</h2><div class="buttons bay-picks">'+driveFields()+'</div>'+
   '<div class="actions">'+btn('search','Back')+btn('advancedSetup','Advanced options','quiet')+
@@ -403,8 +416,8 @@ function captureQueue(discs,label){
  const row=d=>{
   const writing=d.state==='ripping'&&d.files.find(f=>d.writing_index!=null?f.index===d.writing_index:f.progress?.status==='writing');
   const file=writing?'File '+(d.files.indexOf(writing)+1)+' of '+d.files.length:d.files.length?d.files.length+' titles':'';
-  const info=[d.drive?badge(d.drive):'',file].filter(Boolean).join(' · ');
-  const state=d.incomplete&&d.state==='review'?'Check gaps':label(d);
+  const info=[d.drive&&(d.state!=='insert'||d.attempts?.length)?badge(d.drive):'',file].filter(Boolean).join(' · ');
+  const state=d.incomplete&&d.state==='review'?'Check gaps':d.state==='insert'&&!d.attempts?.length?'Next disc':label(d);
   return btn('select','<b>'+discName(d)+'</b><span>'+h(state)+'</span>'+
    (d.user_label?'<strong>'+h(d.user_label)+'</strong>':'')+
    (info?'<small>'+h(info)+'</small>':'')+
@@ -449,7 +462,7 @@ function captureBoard(keep){
  main.innerHTML='<section class="hero"><div><div class="eyebrow">'+(complete?'Ready to name':'Rip in box order')+'</div><h1>'+h(active.title)+'</h1>'+
   '<p class="sub">'+ripped.length+' of '+discs.length+' discs ripped · '+ripped.reduce((n,d)=>n+d.files.filter(f=>!f.skip).length,0)+' files</p></div>'+
   btn(active.active?'pause':'resume',active.active?'Pause':'Resume','small')+'</section>'+
-  '<section class="box workflow"><b>Load → Scan → Rip → Name → Finalize</b><div class="buttons">'+btn('labels','Disc labels')+
+  '<section class="box workflow"><b>Load → Scan → Rip → Name → Finalize</b><div class="buttons">'+btn('labels','Disc labels')+btn('order','Change disc order')+
   (complete?'':btn('bays','Manage bays')+btn('mode','Rip mode · '+modes[active.rip_mode||'manual']))+'</div>'+
   (complete?'':'<p>'+modeHelp[active.rip_mode||'manual']+'</p>')+'</section>'+
   (next?'<div class="box next-action" role="status"><b>Waiting for you · Choose titles and click Rip selected titles</b><div class="buttons">'+ready.map(d=>
@@ -618,10 +631,12 @@ function loadingPanel(){
  const d=loadingDisc(),run=active.loading;
  if(!d)return '';
  const open=run?.tray;
- const text=d.state==='confirming'?'Confirm the disc in':d.state==='checking'?'Checking the disc in':open?'Load this drive':'Next drive';
- const title=h(drive(d.drive))+' · '+h(d.user_label?discName(d)+' · '+d.user_label:discName(d));
+ const text=d.state==='confirming'?'Confirm the disc in':d.state==='checking'?'Checking the disc in':open?'Load this drive':d.capture?'Next in box order':'Next drive';
+ const flexible=d.capture&&!d.attempts?.length&&d.state==='insert';
+ const title=(flexible&&!open?'':h(drive(d.drive))+' · ')+h(d.user_label?discName(d)+' · '+d.user_label:discName(d));
  const hint=d.state==='confirming'?'Check the printed disc before continuing.':open?(demo?'Simulated open tray. Load the recorded label to continue.':
   'Insert the requested disc and close the tray. Wait for ARM to identify it.') :
+  flexible?'Insert in any free selected bay, or open '+h(badge(d.drive))+' with guided loading. Wait for detection before loading another disc.':
   'One empty tray opens at a time. The next opens after identification. Keep this page visible.';
  const action=d.state==='confirming'?btn('askExample','Confirm disc','primary','data-disc="'+d.id+'"'):
   d.state==='checking'?'':open?(demo?btn('insertOne','Insert recorded disc','primary'):''):
@@ -969,7 +984,7 @@ function retryBayOptions(disc){
  const format=String(disc.format||'').toLowerCase().replace(/[^a-z0-9]/g,'');
  const bd=format.includes('bluray')||/^(bd|uhd)/.test(format)||(!format.startsWith('dvd')&&active.media==='bd');
  return data.drives.filter(d=>active.drives.includes(d.path)&&!active.disabled_drives?.includes(d.path)&&!d.busy&&!d.offline&&(!bd||d.bd)&&
-  !active.discs.some(other=>other.id!==disc.id&&other.drive===d.path&&['replacing','confirming','checking','selecting','ripping','verifying','publishing','blocked'].includes(other.state)))
+  !active.discs.some(other=>other.id!==disc.id&&other.drive===d.path&&(other.state==='insert'&&other.attempts?.length||['replacing','confirming','checking','selecting','ripping','verifying','publishing','blocked'].includes(other.state))))
   .sort((a,b)=>bayOrder(a.path,b.path)).map(d=>'<option value="'+h(d.path)+'" '+(d.path===disc.drive?'selected':'')+'>'+h(drive(d.path))+(d.path===disc.drive?' · current bay':'')+'</option>').join('');
 }
 function groupPoint(d,ordinal){
@@ -1076,9 +1091,11 @@ function detail(){
   if(renaming)content+='<div class="actions">'+btn('saveNames','Review MKV filenames','primary')+btn('cancelNames','Cancel')+'</div>';
   else if(review)content+='<div class="actions">'+btn('approve','Review selected files','primary')+'<small>Excluded originals stay in RAW.</small></div>';
  }else content='<p class="blank">'+h(d.state==='insert'?'Waiting for '+discName(d)+' in '+badge(d.drive)+'.':'Waiting for the disc scan.')+'</p>';
- if(d.state==='insert'&&!d.attempts?.length)content+='<div class="recovery-actions">'+(demo?btn('simulate','Simulate disc','primary'):btn('loadSelected','Load this disc in '+h(badge(d.drive)),'primary'))+'</div>';
+ if(capture&&d.state==='queued')content='<p class="blank">Waiting for earlier discs to be loaded. You can edit this label now.</p>';
+ if(capture&&d.state==='insert'&&!d.attempts?.length)content='<p class="blank">Insert this disc in any free selected bay.</p>';
+ if(d.state==='insert'&&!d.attempts?.length)content+='<div class="recovery-actions">'+(demo?btn('simulate','Simulate disc','primary'):btn('loadSelected',(capture?'Open ':'Load this disc in ')+h(badge(d.drive)),'primary'))+'</div>';
  if(d.repair&&!d.saved_names&&['blocked','insert','review'].includes(d.state))content+=btn('cancelRepair','Return to Saved with gaps','quiet');
- $('#detail').innerHTML='<div class="cardhead"><div><h2 class="disc-identity">'+h(d.capture?identity(d):discName(d))+'</h2>'+(d.capture?btn('editLabel','Edit label','small'):'')+'<div class="sub">'+h(d.drive?badge(d.drive):'Not assigned to a bay')+'</div></div>'+(capture&&d.state==='review'?'<span>Ripped</span>':tag(d.state))+'</div>'+content+fileInspection(d);
+ $('#detail').innerHTML='<div class="cardhead"><div><h2 class="disc-identity">'+h(d.capture?identity(d):discName(d))+'</h2>'+(d.capture?btn('editLabel','Edit label','small'):'')+'<div class="sub">'+h(capture&&d.state==='insert'&&!d.attempts?.length?'Next disc':d.drive?badge(d.drive):'Not assigned to a bay')+'</div></div>'+(capture&&d.state==='review'?'<span>Ripped</span>':tag(d.state))+'</div>'+content+fileInspection(d);
  if(d.state==='selecting'||review&&!renaming)updatePicks();
  if(review&&!renaming&&$$('.save-file:not(:checked)').length)changes(false);
  else if(review)updateNumberPreview();
@@ -1217,7 +1234,7 @@ document.addEventListener('submit',event=>{
  if(event.target.id==='search')task(search);
  if(event.target.id==='capture')task(async()=>{
   const fields=new FormData(event.target),total=Number(fields.get('total'));
-  const drives=fields.getAll('drives').slice(0,total);
+  const drives=fields.getAll('drives');
   if(!drives.length)throw Error('Choose at least one drive.');
   view(await api('start',{key:packKey,title:pack.title,year:pack.year,total,drives,media:details.media,
    titleReview:'capture',ripMode:fields.get('ripMode')}));
@@ -1324,6 +1341,13 @@ document.addEventListener('click',event=>{
    }
    break;
   }
+  case 'order':orderEditor();break;
+  case 'saveOrder':{
+   const source=Number($('#move-disc').value),position=Number($('#move-position').value);
+   if(active.discs[position-1]?.id===source)throw Error('Choose a different position.');
+   const result=await api('reorder',{id,disc:source,position,order:active.discs.map(d=>[d.id,d.job])});
+   modal.close();view(result,source);message('Moved to Disc '+position+'. RAW files unchanged.');break;
+  }
   case 'bays':bayEditor();break;
   case 'bayAction':{
    const path=active.drives[Number(target.dataset.bay)],to=target.closest('section').querySelector('select')?.value;
@@ -1420,7 +1444,7 @@ document.addEventListener('click',event=>{
     '<p>ARM checks earlier RAW folders for this disc and only rips selected titles that still need a valid file.</p>'+
     (mode==='missing'?'<p>Any previous title selection is kept. If you never chose titles, an unknown or mismatched episode count will pause copying for review.</p>':'')+
     (noScan?'<p>No title scan was saved, so missing titles cannot be identified. Re-rip the disc to scan it again. Previous RAW files are kept.</p>':'')+
-    (options?'<label>Re-rip bay<select id="retryBay">'+options+'</select></label><p>Use an empty bay. Any disc waiting for that bay goes back into the queue.</p>'+btn('confirmRetry',noScan?'Open selected bay · re-rip disc':'Open selected bay','primary','data-mode="'+mode+'"'):'<p>No compatible bays are available. Wait for a bay to finish.</p>'));break;}
+    (options?'<label>Re-rip bay<select id="retryBay">'+options+'</select></label><p>Use an empty bay. '+(disc.capture?'This retry keeps its original position.':'Any disc waiting for that bay goes back into the queue.')+'</p>'+btn('confirmRetry',noScan?'Open selected bay · re-rip disc':'Open selected bay','primary','data-mode="'+mode+'"'):'<p>No compatible bays are available. Wait for a bay to finish.</p>'));break;}
   case 'confirmRetry': {
    const path=$('#retryBay').value;
    const result=await api('retry',{id,disc:selected,job:disc.job,drive:path,mode:target.dataset.mode});

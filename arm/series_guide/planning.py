@@ -219,8 +219,37 @@ def rip_mode(value):
     return value
 
 
+def next_capture(state):
+    """Only a retry reserves a bay. The next fresh position follows arrival order."""
+    return next((d for d in state["discs"] if d["state"] in ("queued", "insert")
+                 and not d.get("attempts")), None)
+
+
+def assign_capture(state):
+    # Existing sessions may have one speculative reservation per drive.
+    for d in state["discs"]:
+        if d["state"] == "insert" and not d.get("attempts"):
+            d.update(state="queued", drive="")
+    occupied = {d["drive"] for d in state["discs"] if d["state"] in BUSY | {"insert", "blocked"}}
+    # Initially in bay order. Append each newly released bay to the tail.
+    free = [p for p in state["drives"] if p not in occupied and p not in state.get("disabled_drives", [])]
+    order = [p for p in state.get("free_bays", []) if p in free]
+    order.extend(p for p in free if p not in order)
+    state["free_bays"] = order
+    disc = next_capture(state)
+    if disc:
+        path = next((p for p in order if compatible(state, disc, p)), None)
+        if path:
+            disc.update(state="insert", drive=path)
+
+
 def assign(state):
     if not state["active"]:
+        return
+    if state.get("title_review") == "capture":
+        assign_capture(state)
+        if all(d["state"] in {"verified", "partial"} for d in state["discs"]):
+            state["active"] = False
         return
     occupied = {d["drive"] for d in state["discs"] if d["state"] in BUSY | {"insert", "blocked"}}
     free = [p for p in state["drives"] if p not in occupied and p not in state.get("disabled_drives", [])]
