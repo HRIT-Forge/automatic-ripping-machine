@@ -48,30 +48,44 @@ def needs_review(session, disc, files):
     prior = disc.get("retry_source") or {}
     if prior.get("selection_confirmed") or prior.get("excluded_indices"):
         return False  # Only an explicit choice can stand in for review on a retry.
+    if session.get("title_review") == "capture":
+        if session.get("rip_mode") == "automatic":
+            return False
+        if session.get("rip_mode") == "assisted":
+            import re
+            groups = {m[1] for f in files if (m := re.match(
+                r"^[a-z]([12])_t", f.get("scan_name") or f.get("name", ""), re.I))}
+            return (len(files) < 2 or len(groups) > 1 or not disc.get("local_cluster")
+                    or any(f.get("hint") != "Likely episode" for f in files))
     count = disc.get("episode_count")
     return session.get("title_review") in {"always", "batch", "capture"} or not count or len(files) != count
 
 
 def estimate(state, disc, files):
-    """Use guide runtime or a repeating cluster. Leave every title available."""
+    """Prefer this disc's actual running times over a nominal broadcast slot."""
     from statistics import median
-    typical = state.get("runtime")
-    source = "Series runtime"
-    if not typical:
-        lengths = [f["sec"] for f in files if not f.get("possible_play_all")]
-        clusters = [[n for n in lengths if abs(n-center) <= max(60, center*.1)] for center in lengths]
-        best = max(clusters, key=len, default=[])
-        if len(best) >= 2 and len(best) > len(lengths)/2:
-            typical, source = round(median(best)), "Estimated from this disc"
-    disc.update(typical=typical, runtime_source=source)
+    lengths = [f["sec"] for f in files if f.get("sec") and not f.get("possible_play_all")]
+    clusters = [[n for n in lengths if abs(n-center) <= center*.15] for center in lengths]
+    best = max(clusters, key=len, default=[])
+    local = len(best) >= 2 and len(best) > len(lengths)/2
+    previous = [d["typical"] for d in state.get("discs", []) if d.get("local_cluster") and d.get("typical")]
+    if local:
+        typical, source = round(median(best)), "Estimated from this disc"
+    elif previous:
+        typical, source = round(median(previous)), "Estimated from previous scans"
+    else:
+        typical, source = state.get("runtime"), "Series runtime"
+    disc.update(typical=typical, runtime_source=source, local_cluster=local)
     for f in files:
         f.update(a=0, b=0, title="", unresolved=True)
         if f.get("possible_play_all"):
             hint = "Possible Play All"
-        elif not typical:
+        elif not typical or not f.get("sec"):
             hint = "Check runtime"
-        elif abs(f["sec"]-typical) <= max(60, typical*.16):
+        elif .70 <= f["sec"]/typical <= 1.25:
             hint = "Likely episode"
+        elif 1.65 <= f["sec"]/typical <= 2.3:
+            hint = "Possible double episode"
         else:
-            hint = "Possible extra" if f["sec"] < typical else "Check long title"
-        f.update(hint=hint, likely_episode=hint == "Likely episode")
+            hint = "Shorter title" if f["sec"] < typical else "Check long title"
+        f.update(hint=hint, likely_episode=hint in ("Likely episode", "Possible double episode"))

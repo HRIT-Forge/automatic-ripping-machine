@@ -183,6 +183,15 @@ def action():
             key = _start(store, data)
         elif op in ("pause", "resume"):
             store.pause(key, op == "resume", [d["path"] for d in inventory() if not d["busy"]])
+        elif op == "label_discs":
+            store.label_discs(key, data["edits"])
+        elif op == "change_bay":
+            store.change_bay(key, data, inventory)
+        elif op == "rip_mode":
+            with store.update(key) as state:
+                if state.get("title_review") != "capture":
+                    raise ValueError("Choose a disc order session.")
+                state["rip_mode"] = planning.rip_mode(data["mode"])
         elif op == "open_next":
             store.open_next(key, data, inventory)
         elif op == "stop_loading":

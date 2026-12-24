@@ -15,8 +15,9 @@ function newDisc(id,s,d,first=1,n=4){
 function assign(x){
  if(!x.active)return;
  for(const path of x.drives){
+  if(x.disabled_drives?.includes(path))continue;
   if(x.discs.some(d=>d.drive===path&&['insert','blocked','selecting','ripping','confirming','identified'].includes(d.state)))continue;
-  const free=x.discs.find(d=>d.state==='queued');
+  const free=x.discs.find(d=>d.state==='queued'&&!d.deferred)||x.discs.find(d=>d.state==='queued');
   if(free)Object.assign(free,{state:'insert',drive:path});
  }
  if(x.discs.every(d=>d.state==='verified'))x.active=false;
@@ -73,7 +74,7 @@ function accept(d){
   d.typical=active.runtime||1440;d.runtime_source='Series runtime';
   d.files.forEach((f,i)=>Object.assign(f,{sec:i===2?301:d.typical+i,likely_episode:i!==2,hint:i===2?'Possible extra':'Likely episode',expected_bytes:800000000}));
  }
- const choose=['always','batch','capture'].includes(active.titleReview)||d.episode_count!==d.files.length;
+ const choose=d.capture?active.rip_mode!=='automatic':['always','batch','capture'].includes(active.titleReview)||d.episode_count!==d.files.length;
  d.state=choose?'selecting':d.exact&&!active.review_all?'verified':'review';
  d.reason=d.exact?'':'Review the suggested episode order, then approve this disc.';
  assign(active);
@@ -118,7 +119,7 @@ window.armSeriesDemo=async(op,p)=>{
   }
   if(!p.drives.length||!discs.length||discs.length>300)throw Error('Select your drives and 1–300 discs.');
   const title=p.title||q;
-  active={id:String(++job),runtime:p.runtime,titleReview:p.titleReview,title_review:p.titleReview,review_all:p.reviewAll,title,year:p.year,provider:p.key==='map'?'disc':'manual',guide:{},drives:p.drives,
+  active={id:String(++job),runtime:p.runtime,rip_mode:p.ripMode,titleReview:p.titleReview,title_review:p.titleReview,review_all:p.reviewAll,title,year:p.year,provider:p.key==='map'?'disc':'manual',guide:{},drives:p.drives,
     active:true,folder:title+(p.year?' ('+p.year+')':''),discs,edition:p.key==='map'?'Sample edition · DVD':'Disc order'};
   history.unshift(active);assign(active);
   const ex=window.armSeriesExample;
@@ -137,6 +138,19 @@ window.armSeriesDemo=async(op,p)=>{
  }
  if(!active)return snapshot();
  const d=active.discs.find(x=>x.id===p.disc);
+ if(op==='label_discs')for(const edit of p.edits)active.discs.find(x=>x.id===edit.disc).user_label=edit.label;
+ if(op==='rip_mode')active.rip_mode=p.mode;
+ if(op==='change_bay'){
+  active.disabled_drives??=[];
+  if(p.action==='disable')active.disabled_drives.push(p.drive);
+  if(p.action==='enable')active.disabled_drives=active.disabled_drives.filter(x=>x!==p.drive);
+  if(p.action==='move'){
+   const other=active.discs.find(x=>x.id===p.other);
+   if(other)Object.assign(other,{state:'queued',drive:null});
+   d.drive=p.target;
+  }else if(d)Object.assign(d,{state:'queued',drive:null,deferred:p.action==='skip'});
+  assign(active);
+ }
  if(op==='open_next'&&active.replay){
   const load=active.loading||{queue:active.discs.filter(x=>x.state==='insert').map(x=>x.id),run:'replay-'+(++job)};
   if(load.tray||load.queue[0]!==d?.id||d.state!=='insert')throw Error('Another tray is already open.');

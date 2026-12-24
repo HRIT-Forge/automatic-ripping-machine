@@ -203,6 +203,7 @@ def make_session(options, pack, available, bd_drives=None):
                  title_review=selection, review_all=options.get("reviewAll") is not False,
                  total=total, seasonCount=season_count, media=media, bd_drives=capable)
     if capture:
+        state["rip_mode"] = rip_mode(options.get("ripMode", "manual"))
         state.update(runtime=integer(options.get("runtime") or pack.get("runtime"), 1, 86400)
                      if options.get("runtime") or pack.get("runtime") else None, review_all=True)
     assign(state)
@@ -212,12 +213,19 @@ def make_session(options, pack, available, bd_drives=None):
 BUSY = {"replacing", "confirming", "checking", "selecting", "ripping", "verifying", "publishing"}
 
 
+def rip_mode(value):
+    if value not in ("manual", "assisted", "automatic"):
+        raise ValueError("Choose Manual, Assisted or Automatic.")
+    return value
+
+
 def assign(state):
     if not state["active"]:
         return
     occupied = {d["drive"] for d in state["discs"] if d["state"] in BUSY | {"insert", "blocked"}}
-    free = [p for p in state["drives"] if p not in occupied]
+    free = [p for p in state["drives"] if p not in occupied and p not in state.get("disabled_drives", [])]
     queue = [d for d in state["discs"] if d["state"] == "queued"]
+    queue.sort(key=lambda d: bool(d.get("deferred")))
     if any(disc_media(d, state.get("media")) == "bd" for d in queue):
         free.sort(key=lambda p: p in state.get("bd_drives", []))
     for disc in queue:
@@ -360,7 +368,9 @@ def naming(session, disc, files):
             if nums & used:
                 raise ValueError("Two tracks cover the same episode.")
             used |= nums
-            result.append(stem + "-" + code(row) + ".mkv")
+            # Keep both episode numbers in the record. Only the first goes in the filename.
+            suffix = code(dict(row, b=a)) if disc.get("capture") and b == a+1 else code(row)
+            result.append(stem + "-" + suffix + ".mkv")
         else:
             title = clean(row["title"] or "Extra", 62)
             prefix = f'Disc-{disc["d"]:02d}' if disc.get("capture") else f'S{disc["s"]:02d}D{disc["d"]:02d}'

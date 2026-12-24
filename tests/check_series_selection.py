@@ -26,6 +26,40 @@ class Selection(unittest.TestCase):
         self.assertIsNone(disc["typical"])
         self.assertTrue(needs_review({"title_review": "capture"}, {"episode_count": 3}, [{}]*3))
 
+    def test_scan_variation_versions_and_capture_modes(self):
+        disc = {}
+        state = dict(title_review="capture", runtime=1800, rip_mode="assisted")
+        files = observations([1320, 1440, 1500, 1440])
+        estimate(state, disc, files)
+        self.assertEqual(disc["typical"], 1440)
+        self.assertTrue(all(f["likely_episode"] for f in files))
+        self.assertFalse(needs_review(state, disc, files))
+        for i, f in enumerate(files):
+            f["name"] = f"B{1+i//2}_t{i:02}.mkv"
+        self.assertTrue(needs_review(state, disc, files))
+        files = observations([1440, 1450, 1460, 2860, 203])
+        estimate(state, disc, files)
+        self.assertEqual(files[3]["hint"], "Possible double episode")
+        self.assertTrue(needs_review(state, disc, files))
+        self.assertFalse(needs_review(dict(state, rip_mode="automatic"), disc, files))
+        self.assertTrue(needs_review(dict(state, rip_mode="manual"), disc, files))
+
+    def test_double_episode_counts_twice_with_single_filename(self):
+        files = [dict(s=1, a=5, b=6), dict(s=1, a=7, b=7)]
+        disc = dict(capture=True, files=files, state="verified", id=1)
+        state = dict(title="Show", folder="Show", discs=[disc])
+        names, used = planning.naming(state, disc, files)
+        self.assertEqual(names, ["Show-S01E05.mkv", "Show-S01E07.mkv"])
+        self.assertEqual(used, {(1, 5), (1, 6), (1, 7)})
+        with TemporaryDirectory() as root:
+            folder = Path(root)/"tv"/"Show"
+            folder.mkdir(parents=True)
+            for row, name in zip(files, names):
+                row.update(target=name, name=name)
+                (folder/name).write_bytes(b"video")
+            result = review.inventory(state, dict(RAW_PATH=root, COMPLETED_PATH=root))
+            self.assertEqual(sorted((f["a"], f["b"]) for f in result["files"]), [(5, 6), (7, 7)])
+
     def test_combined_seasons_finish_out_of_order(self):
         guide = {str(s): {str(n): f"Episode {n}" for n in range(1, size+1)}
                  for s, size in [(1, 6), (2, 22)]}

@@ -37,7 +37,9 @@ def _moves(store, state, disc, changes, final):
         owned.add(src)
         if src != dst:
             moves[src] = dst
-    if not moves:
+    coverage_changed = disc.get("capture") and any(
+        old.get("b") != row.get("b") for old, row in zip(disc["files"], files))
+    if not moves and not coverage_changed:
         raise ValueError("Change at least one filename before saving.")
     for dst in moves.values():
         if dst not in moves and os.path.lexists(dst):
@@ -59,6 +61,8 @@ def rename(store, token, config, changes, previous):
                 raise ValueError("Saved names changed. Refresh Series before renaming.")
             final = _directory(Path(config["COMPLETED_PATH"]).resolve(), "tv", state["folder"])
             moves = _moves(store, state, disc, changes, final)
+            if not moves:
+                return
             staging = Path(tempfile.mkdtemp(prefix=".series-rename-", dir=final))
             for src in moves:
                 backup = staging / src.relative_to(final)

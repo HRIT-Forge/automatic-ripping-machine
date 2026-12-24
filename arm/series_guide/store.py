@@ -105,12 +105,73 @@ class Store:
             if active:
                 if db.execute("SELECT 1 FROM batch WHERE active AND id!=?", (key,)).fetchone():
                     raise ValueError("Pause the other session first.")
-                if not set(state["drives"]) <= set(available):
+                if not set(state["drives"]).difference(state.get("disabled_drives", [])) <= set(available):
                     raise ValueError("One or more selected drives are unavailable.")
             state["active"] = active
             state.pop("loading", None)
             plan.assign(state)
             self._save(db, state)
+
+    def label_discs(self, key, edits):
+        """User labels belong to the box position, independent of the media fingerprint."""
+        with self.update(key) as state:
+            if not isinstance(edits, list) or not edits or len(edits) > len(state["discs"]):
+                raise ValueError("Check the disc labels.")
+            for edit in edits:
+                disc = pick(state, edit["disc"])
+                if (disc.get("user_label", "") != edit["previous"] or disc["job"] != edit["job"]
+                        or disc["d"] != edit["d"] or disc["s"] != edit["s"]):
+                    raise ValueError("A disc or label changed. Reopen the labels and try again.")
+                label = edit["label"]
+                if not isinstance(label, str) or len(label) > 120 or any(ord(c) < 32 for c in label):
+                    raise ValueError("Use a single line of up to 120 characters.")
+                disc["user_label"] = label.strip()
+                if disc.get("repair"):
+                    disc["repair"]["original"]["user_label"] = label.strip()
+
+    def change_bay(self, key, request, inventory):
+        """Change pending assignments only. Never move hardware or disturb a running job."""
+        with self.update(key) as state:
+            path, action = request["drive"], request["action"]
+            disabled = state.setdefault("disabled_drives", [])
+            if (path not in state["drives"] or state.get("title_review") != "capture"
+                    or request.get("run") != (state.get("loading") or {}).get("run")):
+                raise ValueError("The loading plan changed. Refresh and try again.")
+            live = {d["path"]: d for d in inventory()}
+            occupied = {d["drive"] for d in state["discs"] if d["state"] in plan.BUSY | {"blocked"}}
+            pending = {d["drive"]: d for d in state["discs"] if d["state"] == "insert"}
+            disc = pending.get(path)
+            if (disc or {}).get("id") != request.get("disc") or path in occupied:
+                raise ValueError("This bay changed or has a job. Check its current status.")
+            if action == "enable":
+                if path not in disabled or path not in live or live[path]["busy"]:
+                    raise ValueError("This bay is unavailable.")
+                disabled.remove(path)
+            elif action == "disable":
+                if path in disabled or len(disabled)+1 >= len(state["drives"]):
+                    raise ValueError("Keep at least one bay enabled.")
+                disabled.append(path)
+                if disc:
+                    disc.update(state="queued", drive=None)
+            elif action == "move" and disc:
+                target = request["target"]
+                other = pending.get(target)
+                if (target == path or target not in state["drives"] or target in disabled or target in occupied
+                        or target not in live or live[target]["busy"] or not plan.compatible(state, disc, target)
+                        or (other or {}).get("id") != request.get("other")
+                        or (plan.disc_media(disc, state["media"]) == "bd" and not live[target]["bd"])):
+                    raise ValueError("Choose an available compatible bay.")
+                if other:
+                    other.update(state="queued", drive=None)
+                disc["drive"] = target
+            elif action == "skip" and disc:
+                disc.update(state="queued", drive=None, deferred=True)
+            else:
+                raise ValueError("Select a pending disc or an available bay.")
+            state.pop("loading", None)
+            plan.assign(state)
+            if action == "skip" and disc.get("drive") == path:
+                raise ValueError("No other queued discs. Move this disc to an available bay instead.")
 
     def open_next(self, key, request, inventory):
         """An explicit POST opens one tray. Reading the dashboard never moves hardware."""
@@ -118,17 +179,18 @@ class Store:
             if not state["active"]:
                 raise ValueError("Resume this session first.")
             run = state.get("loading")
+            ordered = sorted(state["discs"], key=lambda d: bool(d.get("deferred")))
             if request.get("switch"):
                 if request.get("run") != (run["run"] if run else None):
                     raise ValueError("The loading guide changed. Refresh the drive list.")
                 requested = pick(state, request.get("disc"))
-                queue = [requested["id"]] + [d["id"] for d in state["discs"]
+                queue = [requested["id"]] + [d["id"] for d in ordered
                                              if d["state"] == "insert" and d is not requested]
                 run = state["loading"] = dict(run=secrets.token_hex(12), queue=queue, tray=None)
             elif not run:
                 if request.get("run"):
                     raise ValueError("This loading guide has ended.")
-                queue = [d["id"] for d in state["discs"] if d["state"] == "insert"]
+                queue = [d["id"] for d in ordered if d["state"] == "insert"]
                 if not queue:
                     raise ValueError("No drives are waiting for a disc.")
                 run = state["loading"] = dict(run=secrets.token_hex(12), queue=queue, tray=None)
@@ -161,7 +223,9 @@ class Store:
         with self._db(True) as db:
             for data, in db.execute("SELECT data FROM batch").fetchall():
                 state = json.loads(data)
-                changed = False
+                # A tray prompt from a previous process cannot attest to current hardware state.
+                changed = bool(state.get("loading") and state.get("title_review") == "capture"
+                               and not any(d["state"] in plan.BUSY for d in state["discs"]))
                 for disc in state["discs"]:
                     if disc["state"] not in plan.BUSY or is_alive(disc.get("owner")):
                         continue
@@ -195,6 +259,7 @@ class Store:
                 disc["out_of_turn"] = True
                 if disc["id"] in loading["queue"]:
                     loading["queue"].remove(disc["id"])
+            disc.pop("deferred", None)
             disc.update(state="checking", job=job, label=label or "", evidence="", reason="", probe="", raw="",
                         owner=owner)
             self._save(db, state)
@@ -251,8 +316,8 @@ class Store:
             previous = self._retry_attempt(state, disc, mode)
             path = disc["drive"] if drive is None else drive
             drives = [row for row in inventory() if row["path"] == path]
-            if (path not in state["drives"] or len(drives) != 1 or drives[0]["busy"]
-                    or not plan.compatible(state, disc, path)
+            if (path not in state["drives"] or path in state.get("disabled_drives", [])
+                    or len(drives) != 1 or drives[0]["busy"] or not plan.compatible(state, disc, path)
                     or (plan.disc_media(disc, state.get("media")) == "bd" and not drives[0]["bd"])
                     or any(other is not disc and other["drive"] == path
                            and other["state"] in plan.BUSY | {"blocked"} for other in state["discs"])):

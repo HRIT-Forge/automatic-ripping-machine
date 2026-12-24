@@ -2,17 +2,28 @@
 
 ## Rip in box order, then name the series
 
-New sessions start with **Total discs**, **Typical episode length** and a drive list.
-Choose the episode guide for season boundaries and a suggested runtime. You can
-also start manually and enter minutes or mm:ss. The physical positions run from
-Disc 1 to the end of the set, including when printed season numbers restart.
-The original labels remain visible. Load the discs in box order.
+Choose **Total discs**, **Rip mode** and the drives. Positions follow box order even
+when the printed season numbers restart. **Back** in Advanced options restores
+these choices. Select **Disc labels** to enter the printed names for any position,
+including previous rips. **Edit label** changes just the selected disc. The
+scanned volume stays visible. Labels never change files or disc identification.
 
-1. Use guided loading. Each drive scans before copying. The scan lists the titles
-   MakeMKV reports, their durations, estimated sizes and checkboxes. With no
-   runtime supplied, the app looks for a majority of similar durations on that
-   disc. Uncertain titles remain available. Check alternate versions and Play All
-   titles before choosing **Rip selected titles**.
+**Manual** waits for **Rip selected titles** on each scan. **Assisted** copies
+uniform scans and pauses for uncertain scans or alternate groups. **Automatic**
+copies every scanned title including extras, alternate versions and Play All.
+MakeMKV's configured minimum still applies. Existing disc-order sessions default
+to Manual. Changing the mode applies to upcoming scans. Finish any waiting
+selections separately.
+
+After a restart, open the existing session. Resume if paused and check each
+tray before restarting guided loading. **Manage bays** can move a pending disc
+to another empty bay, defer a disc, or disable a bay for this session. Moving
+to a bay with a pending assignment returns that assignment to the queue.
+Changes stop the loading guide without moving hardware or stopping jobs.
+
+1. Load discs as prompted. The scan uses similar runtimes on the current disc
+   first, then earlier scans or guide estimates. All scanned titles remain
+   available in manual review. Check the suggested titles before copying.
 2. Follow file progress by drive. The percentage compares the bytes currently on
    disk with the scan estimate. Video and runtime verification follow the copy.
    Ripped discs stay in RAW while other bays continue. Resolve failed discs or
@@ -20,7 +31,10 @@ The original labels remain visible. Load the discs in box order.
 3. Once every disc is accounted for, choose **Name series**. Auto follows captured
    disc and title order through the episode guide. Without a guide, set the first
    episode of each new season explicitly. Use Episode for overrides and ranges,
-   Extra for a bonus and RAW only to exclude a file. Review the full filename list.
+   Extra for a bonus and RAW only to exclude a file. Double episode covers
+   two consecutive episodes. A file covering E05 and E06 is named E05 and
+   the next starts at E07. Check coverage and extras before finalizing,
+   especially when alternate titles have similar lengths.
 4. **Finalize series** saves one disc at a time. If interrupted, the saved discs
    and pending assignments remain available. Normal RAW cleanup settings apply
    only after successful publication. A scan cannot establish episode identity.
@@ -128,7 +142,7 @@ Select a completed disc in the queue for a short episode summary. Expand **Detai
 
 Active Rips displays each drive's configured name and description alongside its device path. Job actions wrap horizontally along the bottom of each card.
 
-Series title selection now omits a likely **Play All** title before copying when its runtime matches the sum of at least three separate episode-length titles (within one second per title), it is at least 2.5 times the longest remaining title, and the shorter runtimes form a plausible episode group. A known catalog episode signature takes precedence. This conservative heuristic keeps double episodes, lone compilations, and ambiguous scans. Only Series jobs with an identified compilation use individual title selection; other jobs keep their existing behavior. Skipped scan titles are listed in the disc details, and the remaining episode mapping still needs review.
+Advanced Series title selection omits a likely **Play All** title before copying when its runtime matches the sum of at least three separate episode-length titles (within one second per title), it is at least 2.5 times the longest remaining title, and the shorter runtimes form a plausible episode group. A known catalog episode signature takes precedence. This conservative heuristic keeps double episodes, lone compilations, and ambiguous scans. Only Series jobs with an identified compilation use individual title selection; other jobs keep their existing behavior. Skipped scan titles are listed in the disc details, and the remaining episode mapping still needs review.
 
 For files already in RAW, enter **SKIP** in a review row to exclude it from publication and episode numbering. Skipped originals remain in RAW even when normal raw cleanup is enabled. **Renumber in order** ignores SKIP rows. A title already written by a partial publication cannot be skipped or renamed on retry; reconcile that saved output separately. This update does not remove previously published combined files.
 

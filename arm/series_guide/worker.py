@@ -134,6 +134,9 @@ def preflight(job, raw, mode):
             note = "Recovering missing titles only. Confirm episode numbers before saving."
         else:
             choose = needs_review(session, disc, files)
+            if batch_scan and disc.get("capture") and not choose:
+                ctx["selected_indices"] = [f["index"] for f in files]
+                note = "Copying all scanned titles to RAW."
         disc.update(files=files, evidence=evidence, reason=note,
                     state="selecting" if choose else "ripping", exact=confident, awaiting_selection=choose)
     if choose:

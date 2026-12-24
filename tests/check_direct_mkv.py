@@ -394,6 +394,23 @@ class DirectMKV(unittest.TestCase):
         self.assertEqual([d["state"] for d in store.view()[0]["discs"]], ["blocked", "verified"])
         self.assertFalse((self.final / "Show-S01E01.mkv").exists())
 
+    def test_automatic_capture_copies_all_scanned_titles_without_waiting(self):
+        from arm.series_guide import planning, worker
+        from arm.series_guide.store import Store
+        store = Store(self.root / "arm.db")
+        drives = ["/dev/sr0"]
+        opts = dict(title="Show", drives=drives, total=1, titleReview="capture", ripMode="automatic")
+        store.start(planning.make_session(opts, dict(provider="manual"), drives))
+        token = store.claim(drives[0], 1, "VOL")
+        store.begin_load(token)
+        titles = {i: dict(index=i, name=f"title_t{i:02d}.mkv", sec=sec, src=str(i), size=10000)
+                  for i, sec in enumerate([1400, 1420, 1410, 4230])}
+        self.job._series = dict(store=store, token=token, titles=titles)
+        with patch.object(worker, "_wait_for_titles", side_effect=AssertionError):
+            worker.preflight(self.job, self.raw, "auto")
+        self.assertEqual(self.job._series["selected_indices"], [0, 1, 2, 3])
+        self.assertEqual(store.view()[0]["discs"][0]["state"], "ripping")
+
     def test_capture_defers_all_names_until_every_disc_is_verified(self):
         from arm.series_guide import planning, worker
         from arm.series_guide.store import Store
@@ -449,6 +466,12 @@ class DirectMKV(unittest.TestCase):
                 worker.publish(store, (key, item["disc"], item["job"]), config, item["changes"])
         self.assertTrue(all((self.final / name).is_file() for names in previews for name in names))
         self.assertFalse(store.view(key)[0]["active"])
+
+        from arm.series_guide.rename import rename
+        first = items[0]["changes"]
+        rename(store, (key, 1, 1), config, [dict(first[0], b=2), first[1]], previews[0])
+        updated = store.view(key)[0]["discs"][0]["files"][0]
+        self.assertEqual((updated["target"], updated["b"]), ("Show-S01E01.mkv", 2))
 
     def series_name_verification(self):
         from arm.series_guide import planning

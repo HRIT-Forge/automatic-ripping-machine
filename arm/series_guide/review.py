@@ -43,6 +43,9 @@ def inventory(state, config):
             match = re.search(r"S(\d{1,3})E(\d{1,4})(?:-E(\d{1,4}))?\.mkv$", name, re.I)
             if directory == folder and match:
                 season, start, end = int(match[1]), int(match[2]), int(match[3] or match[2])
+                if (row and row.get("s") == season and row.get("a") == start and row.get("b") == start+1
+                        and end == start and not match[3] and (not row.get("stamp") or row["stamp"][2] == size)):
+                    end = row["b"]
                 if start and start <= end <= start + 99:
                     files.append(dict(name=name, s=season, a=start, b=end, size=size))
                     continue

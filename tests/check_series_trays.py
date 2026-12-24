@@ -69,6 +69,47 @@ class Guide(unittest.TestCase):
         self.hardware = mock.start()
         self.addCleanup(mock.stop)
 
+    def test_old_capture_resumes_with_labels_and_keeps_raw_and_jobs(self):
+        with self.store.update(self.key) as state:
+            state["title_review"] = "capture"
+            state["discs"][0].update(state="review", job=88, raw="/saved", label="VOL1")
+        self.request(2)
+        edit = dict(disc=1, s=1, d=1, job=88, previous="", label=" Season 7 and 8 ")
+        self.store.label_discs(self.key, [edit])
+        with self.assertRaises(ValueError):
+            self.store.label_discs(self.key, [dict(edit, label="Wrong")])
+        self.store.recover(lambda _: False)
+        self.assertIsNone(self.loading())
+        self.store.pause(self.key, False, [])
+        self.store.pause(self.key, True, self.paths)
+        disc = Store(self.store.path).view()[0]["discs"][0]
+        self.assertEqual((disc["state"], disc["job"], disc["raw"], disc["label"], disc["user_label"]),
+                         ("review", 88, "/saved", "VOL1", "Season 7 and 8"))
+        self.hardware.assert_called_once()
+
+    def test_manage_bays_without_moving_trays(self):
+        with self.store.update(self.key) as state:
+            state["title_review"] = "capture"
+            state["discs"][2].update(state="ripping", job=30)
+        self.request(1)
+        def change(**kw):
+            self.store.change_bay(self.key, kw, lambda: self.drives)
+        a, b, c = self.paths
+        with self.assertRaises(ValueError):
+            change(drive=a, disc=1, target=c, action="move", run=self.loading()["run"])
+        change(drive=a, disc=1, target=b, other=2, action="move", run=self.loading()["run"])
+        self.assertIsNone(self.loading())
+        change(drive=a, disc=2, action="disable")
+        state = self.store.view()[0]
+        self.assertEqual([d["drive"] for d in state["discs"]], [b, None, c, "", ""])
+        self.assertEqual(state["discs"][2]["state"], "ripping")
+        with self.assertRaises(ValueError):
+            self.store.claim(a, 100, "wrong")
+        change(drive=a, action="enable")
+        change(drive=a, disc=2, action="skip")
+        self.assertEqual(self.store.view()[0]["discs"][3]["drive"], a)
+        self.hardware.assert_called_once()
+
     def loading(self):
         return self.store.view()[0].get("loading")
 
