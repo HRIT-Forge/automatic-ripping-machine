@@ -394,7 +394,27 @@ class DirectMKV(unittest.TestCase):
         self.assertEqual([d["state"] for d in store.view()[0]["discs"]], ["blocked", "verified"])
         self.assertFalse((self.final / "Show-S01E01.mkv").exists())
 
-    def test_timeout_then_add_only_selected_extras(self):
+    def test_timeout_preserves_extras_and_versions_skips_clear_compilation(self):
+        from arm.series_guide import planning, worker, tray
+        from arm.series_guide.store import Store
+        store = Store(self.root / "arm.db")
+        drives = ["/dev/sr0"]
+        opts = dict(title="Show", drives=drives, total=1, titleReview="capture", ripMode="assisted")
+        store.start(planning.make_session(opts, dict(provider="manual"), drives))
+        token = store.claim(drives[0], 1, "VOL")
+        store.begin_load(token)
+        titles = {i: dict(index=i, name=f"title_t{i:02d}.mkv", sec=sec, src=str(i), size=10000)
+                  for i, sec in enumerate([1400, 1420, 1410, 4230, 740])}
+        self.job._series = dict(store=store, token=token, titles=titles, selection_timeout=0)
+        for i, name in enumerate(("A1_t00.mkv", "A1_t01.mkv", "A2_t02.mkv", "title_t03.mkv", "A2_t04.mkv")):
+            titles[i]["name"] = name
+        worker.preflight(self.job, self.raw, "auto")
+        self.assertEqual(self.job._series["selected_indices"], [0, 1, 2, 4])
+        disc = store.view()[0]["discs"][0]
+        self.assertTrue(disc["timeout_used"])
+        self.assertEqual([f["index"] for f in disc["skipped_titles"]], [3])
+
+    def test_edited_selection_then_add_only_selected_extras(self):
         from arm.series_guide import planning, worker, tray
         from arm.series_guide.store import Store
         store = Store(self.root / "arm.db")
@@ -406,14 +426,17 @@ class DirectMKV(unittest.TestCase):
         titles = {i: dict(index=i, name=f"title_t{i:02d}.mkv", sec=sec, src=str(i), size=10000)
                   for i, sec in enumerate([1400, 1420, 1410, 4230, 630])}
         self.job._series = dict(store=store, token=token, titles=titles, selection_timeout=0)
-        worker.preflight(self.job, self.raw, "auto")
+        with patch.object(worker.time, "sleep", side_effect=lambda _: store.select_titles(token, [0, 1, 2])), \
+                patch.object(worker.time, "monotonic", return_value=0):
+            self.job._series["selection_timeout"] = 30
+            worker.preflight(self.job, self.raw, "auto")
         self.assertEqual(self.job._series["selected_indices"], [0, 1, 2])
         for i in (1, 2):
             (self.raw / titles[i]["name"]).write_bytes(b"episode")
         with patch.object(worker, "check_video", side_effect=lambda path, sec: sec):
             worker.verify(store, token, self.raw, vars(self.job.config))
         disc = store.view()[0]["discs"][0]
-        self.assertTrue(disc["timeout_used"])
+        self.assertFalse(disc["timeout_used"])
         self.assertEqual([f["index"] for f in disc["skipped_titles"]], [3, 4])
         inventory = MagicMock(return_value=[dict(path=drives[0], busy=False)])
         with patch.object(tray, "open_empty", return_value="requested"):

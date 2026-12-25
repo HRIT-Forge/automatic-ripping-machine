@@ -42,10 +42,11 @@ MakeMKV's configured minimum still applies. New setups suggest Assisted. Existin
 keep their current mode. Changing the mode applies to upcoming scans. Finish any waiting
 selections separately.
 
-When a review shows a start time, untouched suggestions begin copying at
-that time (the configured review timeout, normally 30 minutes). Editing a
-selection pauses automatic start. If no titles are suggested or alternate
-groups tie, the disc waits for your choice. Review a ripped disc from
+When a review shows a start time and you leave it untouched, ARM copies all
+scanned titles including extras and alternate versions at that time (normally
+after 30 minutes). Only a clear Play All compilation is skipped. Changing
+checkboxes or choosing a group pauses automatic start. Click **Rip selected
+titles** to copy just the checked titles. Review a ripped disc from
 **Disc order** and choose **Rip additional titles** before naming to add
 skipped titles. Stop guided loading first. Reinsert the same disc in the
 selected empty bay. The original capture remains recoverable.

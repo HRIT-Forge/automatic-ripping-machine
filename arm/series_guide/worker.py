@@ -83,7 +83,8 @@ def _filter_titles(disc, files, excluded):
     """Retain scan order but invalidate ordinal guesses after titles were removed."""
     if not excluded:
         return files
-    disc["skipped_titles"].extend(dict(f, manual_skip=True, reason="Unchecked before copying")
+    reason = "Play All skipped at timeout" if disc.get("timeout_used") else "Unchecked before copying"
+    disc["skipped_titles"].extend(dict(f, manual_skip=True, reason=reason)
                                   for f in files if f["index"] in excluded)
     kept = [f for f in files if f["index"] not in excluded]
     for row in kept:
@@ -171,11 +172,8 @@ def preflight(job, raw, mode):
                 ctx["selected_indices"] = [f["index"] for f in files]
                 note = "Copying all scanned titles to RAW."
         if choose:
-            groups = [m[1] for f in files if (m := re.match(
-                r"^[a-z]([12])_t\d+\.mkv$", f.get("scan_name") or f.get("name", ""), re.I))]
-            alternate = groups.count("1") >= 2 and groups.count("1") == groups.count("2")
-            fallback = [f["index"] for f in files if f.get("likely_episode") and not alternate
-                        and not f.get("possible_play_all") and disc.get("capture")]
+            # Preserve extras and alternate cuts. Only suppress a clear compilation.
+            fallback = [f["index"] for f in files if disc.get("capture") and not f.get("possible_play_all")]
             disc.update(fallback_titles=fallback, selection_held=False, timeout_used=False,
                         select_by=time.time()+ctx.get("selection_timeout", 1800) if fallback else None)
         disc.update(files=files, evidence=evidence, reason=note,

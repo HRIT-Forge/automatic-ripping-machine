@@ -378,8 +378,8 @@ async function publishSeries(){
 let captureDefaults;
 const modes={manual:'Manual',assisted:'Assisted',automatic:'Automatic'};
 const modeHelp={
- manual:'After each scan, check the titles and click Rip selected titles. Untouched suggestions start when the review timer expires.',
- assisted:'Copy uniform scans automatically. Review uncertain scans. Untouched suggestions start when the timer expires.',
+ manual:'After each scan, check the titles and click Rip selected titles. At timeout, copy all titles except clear Play All compilations.',
+ assisted:'Copy uniform scans automatically. Review uncertain scans. At timeout, copy all titles except clear Play All compilations.',
  automatic:'Copy every scanned title immediately, including extras, alternate versions and Play All. Allow extra time and storage.'
 };
 function modeField(mode){
@@ -445,11 +445,11 @@ function captureScan(d){
  const estimate=!d.typical?'No clear runtime pattern. Choose titles below.':
   h(d.runtime_source)+' · '+duration(d.typical)+' · '+(versions?count+' episode-length titles in alternate groups. Choose a group or individual files.':count+' likely episode'+(count===1?'':'s')+'.');
  return '<p class="message review"><b>'+d.files.length+' titles found</b> · '+h(d.label||d.probe||badge(d.drive))+'</p>'+
-  '<p class="review-hint" id="selection-limit">'+(d.select_by?'If untouched, suggested titles start at '+new Date(d.select_by*1000).toLocaleTimeString()+'. Editing pauses the timer.':'Waiting for your selection.')+'</p>'+
+  '<p class="review-hint" id="selection-limit">'+(d.select_by?'If untouched, all titles except clear Play All compilations start at '+new Date(d.select_by*1000).toLocaleTimeString()+'. Editing pauses the timer.':'Waiting for your selection.')+'</p>'+
   '<p class="review-hint">'+estimate+' Check the lengths and sizes before ripping.</p>'+pickControls(d,true)+
-  d.files.map((f,i)=>'<label class="scan-row"><input type="checkbox" class="save-file" data-i="'+i+'" '+((d.fallback_titles?d.fallback_titles.includes(f.index):f.likely_episode&&!versions)?'checked':'')+'>'+
+  d.files.map((f,i)=>'<label class="scan-row"><input type="checkbox" class="save-file" data-i="'+i+'" '+((f.likely_episode&&!versions)?'checked':'')+'>'+
    '<b>'+h(f.name)+'<small>'+h(f.hint==='Possible extra'?'Check runtime':f.hint)+'</small></b><span>'+duration(f.sec)+'</span><span>'+sizeLabel(f)+'</span></label>').join('')+
-  '<div class="actions">'+btn('copySelected','Rip selected titles','primary')+'<small>Only checked titles will be copied to RAW.</small></div>';
+  '<div class="actions">'+btn('copySelected','Rip selected titles','primary')+'<small>Click Rip to copy only checked titles.</small></div>';
 }
 function captureStatus(d){
  return d.files.filter(f=>!d.selected_titles||d.selected_titles.includes(f.index)).map(f=>
