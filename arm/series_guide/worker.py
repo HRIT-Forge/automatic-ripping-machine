@@ -60,7 +60,15 @@ def _wait_for_titles(store, token, seconds):
     deadline = time.monotonic() + seconds
     while store.selection_pending(token):
         if time.monotonic() >= deadline:
-            raise ValueError("Title selection timed out before copying. Retry the disc in Series.")
+            # Serialize expiry with a simultaneous submit or first manual edit.
+            with store.owned(token, {"selecting"}) as (_, row):
+                if row.get("selected_titles"):
+                    break
+                if row.get("fallback_titles") and not row.get("selection_held"):
+                    row.update(selected_titles=row["fallback_titles"], timeout_used=True)
+                    break
+                # No unambiguous suggestion or someone started editing. Keep waiting.
+                deadline = float("inf")
         time.sleep(1)
     with store.owned(token, {"selecting"}) as (_, disc):
         selected = set(disc.pop("selected_titles"))
@@ -109,10 +117,11 @@ def preflight(job, raw, mode):
             raise ValueError("Incomplete title information. Retry the disc.")
         selected, skipped = split_play_all(observations, disc["tracks"])
         batch_scan = session.get("title_review") in {"batch", "capture"} and not disc.get("repair") and not disc.get("retry_source")
-        if batch_scan:
+        full_scan = batch_scan or (disc.get("retry_source") or {}).get("additional")
+        if full_scan:
             selected = observations
         files, confident, note = plan.suggest(session, disc, selected)
-        if batch_scan:
+        if full_scan:
             combined = {t["index"] for t in skipped}
             for f in files:
                 if f["index"] in combined:
@@ -145,6 +154,8 @@ def preflight(job, raw, mode):
                 confident, note = False, "Conflicting catalog entries. Check episode numbers."
         prior = disc.get("retry_source")
         if prior:
+            if prior.get("additional") and prior.get("label") != disc.get("label"):
+                raise ValueError("Different volume. Restore the original capture or load the correct disc.")
             files = _filter_titles(disc, files, set(prior.get("excluded_indices", [])))
             disc["selection_confirmed"] = bool(prior.get("selection_confirmed") or prior.get("excluded_indices"))
             confident = False
@@ -159,6 +170,14 @@ def preflight(job, raw, mode):
             if batch_scan and disc.get("capture") and not choose:
                 ctx["selected_indices"] = [f["index"] for f in files]
                 note = "Copying all scanned titles to RAW."
+        if choose:
+            groups = [m[1] for f in files if (m := re.match(
+                r"^[a-z]([12])_t\d+\.mkv$", f.get("scan_name") or f.get("name", ""), re.I))]
+            alternate = groups.count("1") >= 2 and groups.count("1") == groups.count("2")
+            fallback = [f["index"] for f in files if f.get("likely_episode") and not alternate
+                        and not f.get("possible_play_all") and disc.get("capture")]
+            disc.update(fallback_titles=fallback, selection_held=False, timeout_used=False,
+                        select_by=time.time()+ctx.get("selection_timeout", 1800) if fallback else None)
         disc.update(files=files, evidence=evidence, reason=note,
                     state="selecting" if choose else "ripping", exact=confident, awaiting_selection=choose)
     if choose:
@@ -167,6 +186,8 @@ def preflight(job, raw, mode):
     if prior or disc.get("attempts"):
         from .recovery import reuse_verified
         needed = reuse_verified(disc, files, raw, {"RAW_PATH": job.config.RAW_PATH}, scan=scan)
+        if prior and prior.get("additional") and set(needed) & set(prior["original_indices"]):
+            raise ValueError("An original title could not be reused safely. Restore the original capture.")
         ctx["selected_indices"] = needed
         ctx["reuse_complete"] = not needed
         with store.owned(token, {"ripping"}) as (_, row):
@@ -230,6 +251,7 @@ def verify(store, token, raw_path, config, accept_partial=False):
             disc.update(state="blocked", reason=snapshot["check_summary"])
             problem = snapshot["check_summary"]
         elif disc.get("capture") and not disc.get("repair"):
+            disc.pop("before_add", None)
             disc.update(state="review", reason="Verified in RAW. Name files after all discs are ripped.")
             plan.assign(state)
         elif (not accept_partial and disc.get("approved_next") and state.get("title_review") == "batch"

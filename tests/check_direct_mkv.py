@@ -394,6 +394,46 @@ class DirectMKV(unittest.TestCase):
         self.assertEqual([d["state"] for d in store.view()[0]["discs"]], ["blocked", "verified"])
         self.assertFalse((self.final / "Show-S01E01.mkv").exists())
 
+    def test_timeout_then_add_only_selected_extras(self):
+        from arm.series_guide import planning, worker, tray
+        from arm.series_guide.store import Store
+        store = Store(self.root / "arm.db")
+        drives = ["/dev/sr0"]
+        opts = dict(title="Show", drives=drives, total=1, titleReview="capture", ripMode="assisted")
+        store.start(planning.make_session(opts, dict(provider="manual"), drives))
+        token = store.claim(drives[0], 1, "VOL")
+        store.begin_load(token)
+        titles = {i: dict(index=i, name=f"title_t{i:02d}.mkv", sec=sec, src=str(i), size=10000)
+                  for i, sec in enumerate([1400, 1420, 1410, 4230, 630])}
+        self.job._series = dict(store=store, token=token, titles=titles, selection_timeout=0)
+        worker.preflight(self.job, self.raw, "auto")
+        self.assertEqual(self.job._series["selected_indices"], [0, 1, 2])
+        for i in (1, 2):
+            (self.raw / titles[i]["name"]).write_bytes(b"episode")
+        with patch.object(worker, "check_video", side_effect=lambda path, sec: sec):
+            worker.verify(store, token, self.raw, vars(self.job.config))
+        disc = store.view()[0]["discs"][0]
+        self.assertTrue(disc["timeout_used"])
+        self.assertEqual([f["index"] for f in disc["skipped_titles"]], [3, 4])
+        inventory = MagicMock(return_value=[dict(path=drives[0], busy=False)])
+        with patch.object(tray, "open_empty", return_value="requested"):
+            store.retry(*token, inventory, "additional", drives[0], [4])
+            store.restore_capture((token[0], token[1], None))
+            self.assertEqual(store.view()[0]["discs"][0]["job"], 1)
+            store.retry(*token, inventory, "additional", drives[0], [4])
+        token = store.claim(drives[0], 2, "VOL")
+        store.begin_load(token)
+        self.job._series = dict(store=store, token=token, titles=titles, selection_timeout=0)
+        new = self.raw.parent / "another"
+        new.mkdir()
+        with patch.object(worker, "check_video", side_effect=lambda path, sec: sec):
+            worker.preflight(self.job, new, "auto")
+            self.assertEqual(self.job._series["selected_indices"], [4])
+            self.assertTrue((new / "title_t00.mkv").samefile(self.raw / "title_t00.mkv"))
+            (new / titles[4]["name"]).write_bytes(b"extra")
+            worker.verify(store, token, new, vars(self.job.config))
+        self.assertEqual([f["index"] for f in store.view()[0]["discs"][0]["files"]], [0, 1, 2, 4])
+
     def test_automatic_capture_copies_all_scanned_titles_without_waiting(self):
         from arm.series_guide import planning, worker
         from arm.series_guide.store import Store

@@ -10,8 +10,11 @@ scanned volume stays visible. You can save a label while the scan starts or
 finishes. A concurrent change to the same label still requires review.
 Labels never change files or disc identification.
 
-Each active bay has a compact progress card. Expand it for individual files,
-printed labels and cancellation. The estimate counts completed files plus
+Each selected bay stays in numerical order from loading through review.
+Type the printed label directly beside the volume and press Enter or Save.
+Skip leaves the existing label unchanged. If a second disc arrives while
+you type, its label waits for the first one. Choose titles opens the scan
+inside the same card. Expand File progress for details and cancellation. The estimate counts completed files plus
 the fraction written of the current file. Verification keeps the estimate
 below 100% until the disc passes.
 
@@ -32,12 +35,25 @@ attention first, followed by in-progress and
 upcoming discs in box order. Expand **Ripped** at the bottom to see completed
 rips. Background refreshes keep your selection and place in the list.
 
-**Manual** waits for **Rip selected titles** on each scan. **Assisted** copies
+**Manual** presents **Rip selected titles** on each scan. **Assisted** copies
 uniform scans and pauses for uncertain scans or alternate groups. **Automatic**
 copies every scanned title including extras, alternate versions and Play All.
 MakeMKV's configured minimum still applies. New setups suggest Assisted. Existing sessions
 keep their current mode. Changing the mode applies to upcoming scans. Finish any waiting
 selections separately.
+
+When a review shows a start time, untouched suggestions begin copying at
+that time (the configured review timeout, normally 30 minutes). Editing a
+selection pauses automatic start. If no titles are suggested or alternate
+groups tie, the disc waits for your choice. Review a ripped disc from
+**Disc order** and choose **Rip additional titles** before naming to add
+skipped titles. Stop guided loading first. Reinsert the same disc in the
+selected empty bay. The original capture remains recoverable.
+
+**Preview** in Name series and Rename MKV files prepares a 30-second MP4
+clip from a verified title. Jump to the beginning, middle, end or another
+point with the slider. Only one clip is generated at a time. All bays must
+be idle. Closing the player leaves your naming edits in place.
 
 After a restart, open the existing session. Resume if paused and check each
 tray before restarting guided loading. **Manage bays** changes the suggested

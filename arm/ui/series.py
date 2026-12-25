@@ -28,6 +28,11 @@ def inventory():
     return drives
 
 
+def preview_busy():
+    db.session.expire_all()
+    return any(d.job_current and not d.job_current.finished for d in SystemDrives.query.all())
+
+
 def snapshot(store, key=None):
     current, history = store.view(key)
     if current and any(d["state"] == "cancelling" for d in current["discs"]):
@@ -157,7 +162,7 @@ def _recovery_action(op, store, key, data):
         return jsonify(recovery.raw_listing(store, token, cfg.arm_config))
     current, _ = store.view(key)
     disc = next(d for d in current["discs"] if d["id"] == data["disc"])
-    if any(d["path"] == disc["drive"] and d["busy"] for d in inventory()):
+    if data.get("mode") != "additional" and any(d["path"] == disc["drive"] and d["busy"] for d in inventory()):
         raise ValueError("Wait for this bay's current job to finish before recovery.")
     if op in {"recheck", "accept_partial"}:
         recovery.recheck(store, token, cfg.arm_config, op == "accept_partial")
@@ -168,7 +173,7 @@ def _recovery_action(op, store, key, data):
             current, _ = store.view(key)
             if pick(current, data["disc"])["state"] == "review":
                 return jsonify(snapshot(store, key))
-        store.retry(*token, inventory, mode, data.get("drive"))
+        store.retry(*token, inventory, mode, data.get("drive"), data.get("indices"))
     return None
 
 
@@ -185,6 +190,10 @@ def action():
     try:
         if op in ("suggest_counts", "search", "load"):
             return _lookup(op, store, data)
+        if op == "preview":
+            from arm.series_guide import preview
+            return Response(preview.clip(store, data, cfg.arm_config, preview_busy),
+                            mimetype="video/mp4", headers={"Cache-Control": "no-store"})
         if op == "inventory":
             state, _ = store.view(key)
             if not state or state["id"] != key:
@@ -228,6 +237,14 @@ def action():
             return jsonify(names=store.prepare_names(key, data["assignments"]))
         elif op == "approve_scans":
             store.approve_scans(key, data["scans"])
+        elif op == "restore_capture":
+            store.restore_capture((key, data["disc"], data["job"]))
+        elif op == "hold_selection":
+            with store.owned((key, data["disc"], data["job"]), {"selecting"}) as (_, disc):
+                if disc.get("selected_titles"):
+                    raise ValueError("Selection already submitted.")
+                disc.update(selection_held=True, select_by=None)
+            return jsonify(held=True)
         elif op == "select_titles":
             store.select_titles((key, data["disc"], data["job"]), data["indices"])
         elif op == "confirm_load":

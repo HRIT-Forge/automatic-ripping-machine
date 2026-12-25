@@ -237,3 +237,33 @@ dialog:has(#series-editor,#final-names){width:min(860px,96vw)}
 .capture-other progress{accent-color:#117560;width:clamp(120px,22vw,300px);height:14px}
 .capture-other .buttons{padding:0 20px 12px}
 @media(max-width:600px){.capture-other progress{flex:auto}}
+.bay-board{display:grid;gap:6px;margin:12px 0;overflow-anchor:none}
+.bay-row{position:relative;border:1px solid var(--rule);border-left:4px solid #a7bbc8;border-radius:10px;background:white;color:var(--navy)}
+.bay-row:focus-within{border-left-color:#007762}
+.bay-row.selecting,.bay-row.blocked{border-left-color:#ca7200}
+.bay-row.insert,.bay-row.checking{border-left-color:#3175b9}
+.bay-bar{display:grid;grid-template-columns:110px minmax(135px,1fr) minmax(270px,1.25fr) minmax(140px,.75fr);align-items:center;gap:12px;padding:10px 16px 4px;min-height:60px}
+.bay-bar small{display:block;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;font-size:12px;color:#466071}
+.bay-bar b{font-size:15px}
+.inline-label{display:flex;gap:5px;align-items:center;margin:0}
+.inline-label input{width:100%;min-width:0;padding:8px;font-size:14px}
+.inline-label button{padding:7px 9px}
+.bay-action{font-size:13px;text-align:right}
+.bay-action progress{display:block;width:100%;accent-color:#087969}
+.bay-board .capture-other{margin:0}
+.bay-board .capture-other>summary{padding:2px 16px 8px;cursor:pointer;font-size:12px}
+.bay-content>.box{border:0;box-shadow:none}
+.bay-content>button{margin:6px 16px}
+@media(min-width:901px){
+ .bay-board .bay-bar{padding:6px 108px 6px 14px;min-height:66px;grid-template-columns:104px minmax(130px,1fr) minmax(255px,1.3fr) minmax(125px,.68fr)}
+ .bay-board .capture-other>summary{position:absolute;top:0;right:0;justify-content:center;gap:4px;width:100px;height:66px;padding:0 5px;color:var(--teal)}
+ .bay-board .bay-action button{padding:5px 7px}
+ .bay-board .bay-volume{min-width:0}
+ .bay-board .inline-label button{flex:none}
+}
+.bay-row.idle span{grid-column:2/-1}
+@media(max-width:900px){.bay-bar{grid-template-columns:100px minmax(0,1fr);gap:6px}.inline-label{grid-column:1/-1;grid-row:2}.bay-action{grid-column:1/-1;text-align:left}.bay-bar small{white-space:normal;overflow-wrap:anywhere}.bay-row.idle .bay-bar{min-height:60px}}
+dialog.clip-player{width:min(700px,94vw);padding:18px}
+.clip-player video{display:block;width:100%;max-height:52vh;background:#111;margin:12px 0}
+.clip-player label{display:block;margin:10px 0}
+.clip-player input{display:block;width:100%;padding:0}

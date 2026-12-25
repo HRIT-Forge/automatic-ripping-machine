@@ -189,6 +189,8 @@ class Store:
             if release != (disc["state"] == "blocked"):
                 raise ValueError("Job status changed. Refresh Series.")
             if release:
+                if disc.get("before_add"):
+                    raise ValueError("Restore the original capture instead.")
                 if alive(owner):
                     raise ValueError("Wait for the worker to exit before releasing this position.")
                 self._release(state, disc)
@@ -431,9 +433,33 @@ class Store:
             raise ValueError("No saved scan is available for a missing-title retry.")
         return previous
 
-    def retry(self, key, number, job, inventory, mode="all", drive=None):
-        states = {"partial"} if mode == "gaps" else {"blocked", "insert"}
+    def restore_capture(self, token):
+        with self.owned(token, {"insert", "blocked"}) as (state, disc):
+            if not disc.get("before_add"):
+                raise ValueError("No pending additional titles.")
+            if (state.get("loading") or {}).get("queue") == [disc["id"]]:
+                state.pop("loading")
+            original = disc["before_add"]
+            original["user_label"] = disc.get("user_label", "")
+            disc.clear()
+            disc.update(original)
+            plan.assign(state)
+
+    def retry(self, key, number, job, inventory, mode="all", drive=None, indices=None):
+        adding = mode == "additional"
+        states = {"review"} if adding else {"partial"} if mode == "gaps" else {"blocked", "insert"}
         with self.owned((key, number, job), states, reopen=mode == "gaps") as (state, disc):
+            if disc.get("before_add"):
+                raise ValueError("Restore the original capture before retrying.")
+            if adding:
+                skipped = disc.get("skipped_titles", [])
+                if (not disc.get("capture") or disc.get("incomplete") or disc.get("repair")
+                        or disc.get("draft") or disc.get("saved_names") or state.get("loading")
+                        or not isinstance(indices, list) or not indices or any(type(i) is not int for i in indices)
+                        or not set(indices) <= {f["index"] for f in skipped if f.get("manual_skip")}):
+                    raise ValueError("Stop guiding and choose skipped titles before preparing names.")
+                disc["before_add"] = json.loads(json.dumps(disc))
+                mode = "all"
             if mode == "gaps":
                 if state.get("loading"):
                     raise ValueError("Finish guided loading before recovering this disc.")
@@ -458,7 +484,7 @@ class Store:
             if disc.get("capture") and any(d is not disc and d["state"] == "insert" and d["drive"] == path
                                            and d.get("attempts") for d in state["discs"]):
                 raise ValueError("That bay is reserved for another retry.")
-            opened = (tray.eject_rejected(path) if path == disc["drive"] and disc["state"] != "partial"
+            opened = (tray.eject_rejected(path) if not adding and path == disc["drive"] and disc["state"] != "partial"
                       else tray.open_empty(path))
             for other in state["discs"]:
                 if other is not disc and other["drive"] == path and other["state"] == "insert":
@@ -467,9 +493,17 @@ class Store:
                                          selection_confirmed=previous.get("selection_confirmed", False),
                                          excluded_indices=previous.get("excluded_indices", []))
                                     if mode == "missing" and not previous.get("awaiting_selection") else None)
-            if disc["state"] in {"blocked", "partial"}:
+            if adding:
+                extra = [f for f in skipped if f["index"] in indices]
+                disc["retry_source"] = dict(additional=True, selection_confirmed=True,
+                                            original_indices=[f["index"] for f in previous["files"]],
+                                            raw=previous["raw"], label=previous["label"],
+                                            files=previous["files"]+extra,
+                                            excluded_indices=[f["index"] for f in skipped if f["index"] not in indices])
+            if adding or disc["state"] in {"blocked", "partial"}:
                 disc.setdefault("attempts", []).append(previous)
             disc.pop("approved_next", None)
+            disc.pop("timeout_used", None)
             disc.pop("writing_index", None)
             disc.update(drive=path, state="insert", selection_confirmed=False, awaiting_selection=False,
                         reason="Insert the requested disc in the open bay and close the tray.",

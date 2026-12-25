@@ -237,3 +237,17 @@ assert.match(meter(copying),/File 2 of 3 · ~50%/);
 assert.match(meter({...copying,state:'checking'}),/max="100"><\/progress>/);
 assert.match(meter({...copying,state:'verifying'}),/value="99"/);
 console.log('Passed compact bay progress through scanning, copying and verification.');
+
+const bays=vm.createContext({captureStatus:()=>'',fileInspection:()=>'',window:{},document:{querySelector:()=>null}});
+vm.runInContext(helpers+'let active={id:"a"},data={drives:[{path:"X",name:"Bay 4"},{path:"Y",name:"Bay 1"}]};'+
+ source.slice(source.indexOf('const liveCard='),source.indexOf('function rememberBay(')),bays);
+bays.disc={id:20,d:20,job:101,capture:true,drive:'X',label:'SOA_S5_D4',files:[],state:'checking'};
+for(const state of ['checking','selecting','ripping','verifying','review','blocked']){
+ bays.disc.state=state;
+ const markup=vm.runInContext('active.discs=[disc];["X","Y"].sort(bayOrder).map(p=>bayCard(p,d=>d.state)).join("")',bays);
+ assert.ok(markup.indexOf('Bay 1')<markup.indexOf('Bay 4'));
+ assert.match(markup,/Bay 4 printed label · Disc 20/);
+ assert.match(markup,/SOA_S5_D4/);
+ if(state==='selecting')assert.match(markup,/Choose titles/);
+}
+console.log('Passed stable, numerically ordered bay cards across scan, selection, rip and recovery.');
