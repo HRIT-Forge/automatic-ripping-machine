@@ -148,6 +148,18 @@ window.armSeriesDemo=async(op,p)=>{
  }
  if(!active)return snapshot();
  const d=active.discs.find(x=>x.id===p.disc);
+ if(op==='resize'||op==='cancel_capture'){
+  const fresh=(id,d)=>({id,d,s:1,capture:true,files:[],tracks:[],state:'queued',job:null,drive:'',label:''});
+  if(op==='resize'){
+   if(!Number.isInteger(p.total)||p.total<1||p.total>300||active.discs.slice(p.total).some(x=>
+    !['insert','queued'].includes(x.state)||x.user_label||x.attempts?.length))throw Error('Choose a valid total and only remove unused positions.');
+   active.next_id??=Math.max(...active.discs.map(x=>x.id))+1;
+   active.discs.splice(p.total);
+   while(active.discs.length<p.total)active.discs.push(fresh(active.next_id++,active.discs.length+1));
+   active.total=p.total;
+  }else active.discs[active.discs.indexOf(d)]=fresh(d.id,d.d);
+  delete active.loading;assign(active);
+ }
  if(op==='reorder'){
   active.discs.splice(active.discs.indexOf(d),1);active.discs.splice(p.position-1,0,d);
   active.discs.forEach((disc,i)=>disc.d=i+1);assign(active);

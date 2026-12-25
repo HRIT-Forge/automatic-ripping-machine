@@ -230,3 +230,10 @@ assert.match(queueHTML,/<details data-group="ripped" data-inspection="session\/r
 assert.match(queueHTML,/&lt;disc&gt;/);
 assert.deepEqual(queueDiscs.map(d=>d.id),[1,2,3,4,5,6,7,8]);
 console.log('Passed grouped disc order, collapsed rips, active file and unchanged naming order.');
+
+const meter=vm.runInNewContext('('+source.slice(source.indexOf('function discMeter('),source.indexOf('function cancelButton('))+')');
+const copying={state:'ripping',writing_index:1,files:[0,1,2].map(index=>({index,progress:{bytes:500,expected_bytes:1000}}))};
+assert.match(meter(copying),/File 2 of 3 · ~50%/);
+assert.match(meter({...copying,state:'checking'}),/max="100"><\/progress>/);
+assert.match(meter({...copying,state:'verifying'}),/value="99"/);
+console.log('Passed compact bay progress through scanning, copying and verification.');

@@ -30,6 +30,9 @@ def inventory():
 
 def snapshot(store, key=None):
     current, history = store.view(key)
+    if current and any(d["state"] == "cancelling" for d in current["discs"]):
+        store.settle(current["id"], worker.is_alive)
+        current, history = store.view(key)
     _recorded_sizes(current)
     progress.annotate(current, cfg.arm_config["RAW_PATH"])
     drives = inventory()
@@ -193,6 +196,14 @@ def action():
             store.pause(key, op == "resume", [d["path"] for d in inventory() if not d["busy"]])
         elif op == "label_discs":
             store.label_discs(key, data["edits"])
+        elif op == "resize":
+            store.resize(key, data["previous"], data["total"])
+        elif op == "duplicate":
+            store.duplicate_decision(key, data["drive"], data["job"], data["allow"] is True)
+        elif op == "cancel_capture":
+            job = Job.query.filter_by(job_id=data["job"]).first()
+            store.cancel((key, data["disc"], data["job"]),
+                         lambda disc: worker.stop_capture(disc, job), worker.is_alive, data.get("release") is True)
         elif op == "reorder":
             store.reorder(key, data)
         elif op == "change_bay":

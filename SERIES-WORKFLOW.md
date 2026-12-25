@@ -10,7 +10,25 @@ scanned volume stays visible. You can save a label while the scan starts or
 finishes. A concurrent change to the same label still requires review.
 Labels never change files or disc identification.
 
-**Disc order** puts discs needing attention first, followed by in-progress and
+Each active bay has a compact progress card. Expand it for individual files,
+printed labels and cancellation. The estimate counts completed files plus
+the fraction written of the current file. Verification keeps the estimate
+below 100% until the disc passes.
+
+**Disc count** can extend the set or remove unused, unlabeled positions from
+the end before naming. **Cancel disc** stops just the selected capture job.
+Remove the disc when the tray opens. Empty scans return to the queue. A
+cancelled copy stays available for RAW checks or retry. **Release position**
+clears the assignment and its label while keeping files on disk.
+
+A repeated volume label in this set, including a second blank label, pauses
+automatic assignment and ejects the disc. If two different discs share a
+label, choose **Allow once** and reinsert in the same bay within five minutes.
+An explicit retry uses its existing position.
+
+**Disc order** at the bottom opens when a bay is ready for more discs.
+Your manual choice persists during refreshes. The list puts discs needing
+attention first, followed by in-progress and
 upcoming discs in box order. Expand **Ripped** at the bottom to see completed
 rips. Background refreshes keep your selection and place in the list.
 

@@ -34,6 +34,28 @@ def is_alive(owner):
         return True
 
 
+def stop_capture(disc, job):
+    """Signal the specific ARM worker and its subprocesses, never the web process or another bay."""
+    import psutil
+    pid, started = disc["owner"]
+    if (not job or job.pid != pid or pid in (1, os.getpid()) or job.devpath != disc["drive"]
+            or job.job_id != disc["job"]):
+        raise ValueError("Cannot confirm this worker belongs to the disc. Refresh Series.")
+    try:
+        process = psutil.Process(pid)
+        if process.create_time() != started:
+            raise ValueError("Worker identity changed. Refresh Series.")
+        children = process.children(recursive=True)
+        process.terminate()
+        for child in reversed(children):
+            try:
+                child.terminate()
+            except psutil.NoSuchProcess:
+                pass
+    except psutil.NoSuchProcess:
+        pass
+
+
 def _wait_for_titles(store, token, seconds):
     deadline = time.monotonic() + seconds
     while store.selection_pending(token):
@@ -379,6 +401,11 @@ def run(job, config):
     from arm.models.job import JobState
     store = Store(config["DBFILE"])
     token = store.claim(job.devpath, job.job_id, job.label, owner=process_identity())
+    if token == "duplicate":
+        job._series_checked = True
+        job.status = JobState.SUCCESS.value
+        job.errors = "Possible duplicate skipped. Check Series to allow another copy."
+        raise utils.DriveEmptyException(job.errors)
     if not token:
         return False
     try:
@@ -416,7 +443,10 @@ def run(job, config):
         cancel_for_replacement(job, store, token)
     except Exception as error:
         try:
-            store.blocked(token, error)
+            if store.blocked(token, error) is False:
+                job.status = JobState.FAILURE.value
+                job.errors = "Cancelled in Series. RAW files preserved."
+                raise utils.DriveEmptyException(job.errors) from error
         except ValueError:
             pass  # Already in review, or verified before a downstream notification failed.
         raise utils.RipperException(f"Series job {job.job_id}: {error}") from error

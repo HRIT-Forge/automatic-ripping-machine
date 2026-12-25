@@ -139,7 +139,7 @@ def make_session(options, pack, available, bd_drives=None):
     if capture:
         if not total:
             raise ValueError("Enter the total number of discs in box order.")
-        discs = [dict(s=1, d=i, name=f"Disc {i}", capture=True, tracks=[], first=1, first_unknown=True)
+        discs = [empty_capture(i, i)
                  for i in range(1, total+1)]
     elif provider == "disc":
         wanted = options.get("selection", [])
@@ -210,13 +210,19 @@ def make_session(options, pack, available, bd_drives=None):
     return state
 
 
-BUSY = {"replacing", "confirming", "checking", "selecting", "ripping", "verifying", "publishing"}
+BUSY = {"cancelling", "replacing", "confirming", "checking", "selecting", "ripping", "verifying", "publishing"}
 
 
 def rip_mode(value):
     if value not in ("manual", "assisted", "automatic"):
         raise ValueError("Choose Manual, Assisted or Automatic.")
     return value
+
+
+def empty_capture(identity, position):
+    return dict(id=identity, s=1, d=position, name=f"Disc {position}", capture=True, tracks=[],
+                first=1, first_unknown=True, state="queued", drive="", job=None, reason="",
+                files=[], label="", evidence="")
 
 
 def next_capture(state):

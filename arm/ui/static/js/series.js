@@ -22,7 +22,7 @@ const duration = n => n ? Math.floor(Math.round(n)/60)+':'+pad(Math.round(n)%60)
 const discName = d => d.capture?"Disc "+d.d:(d.through?'Seasons '+d.s+'–'+d.through:'Season '+d.s)+' · Disc '+d.d;
 const volume=d=>'Volume · '+(d.label||d.probe||d.attempts?.at(-1)?.label||'Awaiting scan');
 const identity=d=>[discName(d),d.user_label,volume(d)].filter(Boolean).join(' · ');
-const status = {insert:'Insert disc',confirming:'Confirm disc',replacing:'Ejecting disc',checking:'Checking',selecting:'Select titles',ripping:'Ripping',verifying:'Verifying',publishing:'Saving',review:'Review',blocked:'Check disc',verified:'Complete',partial:'Saved with gaps',queued:'Queued',idle:'Available'};
+const status = {cancelling:'Stopping',insert:'Insert disc',confirming:'Confirm disc',replacing:'Ejecting disc',checking:'Checking',selecting:'Select titles',ripping:'Ripping',verifying:'Verifying',publishing:'Saving',review:'Review',blocked:'Check disc',verified:'Complete',partial:'Saved with gaps',queued:'Queued',idle:'Available'};
 const tag = state => '<span class="tag '+state+'">'+({verified:'✓ ',blocked:'! ',review:'? ',partial:'! '}[state]||'')+status[state]+'</span>';
 const btn = (action,label,cls='',attr='') => '<button type="button" class="'+cls+'" data-action="'+action+'" '+attr+'>'+label+'</button>';
 const field = (label,name,v,min=0,max=9999) => '<label>'+label+'<input name="'+name+'" type="number" min="'+min+'" max="'+max+'" required value="'+h(v)+'"></label>';
@@ -69,7 +69,7 @@ function view(result,focus=0){
  }
  if(!active){landing();return;}
  page='board';dirty=false;renameTargets=null;
- selected=focus||active.discs.find(d=>d.state==='selecting')?.id||active.discs.find(d=>d.state==='blocked')?.id||
+ selected=(active.discs.some(d=>d.id===focus)&&focus)||active.discs.find(d=>d.state==='selecting')?.id||active.discs.find(d=>d.state==='blocked')?.id||
     (active.title_review==='capture'&&active.discs.find(tracked)?.id)||active.discs.find(d=>d.state==='review')?.id||
     active.discs.find(tracked)?.id||active.discs[0].id;
  board();
@@ -452,25 +452,70 @@ function restoreQueue(pos){
   if(el?.getClientRects().length)el.focus({preventScroll:true});
  }
 }
+const orderOpen=new Map();
+const liveCard=d=>['checking','ripping','verifying','cancelling'].includes(d.state)&&!d.repair;
+function discMeter(d){
+ const files=d.files.filter(f=>!f.skip),n=files.length;
+ const bar=p=>'<progress aria-label="Disc progress" max="100"'+(p==null?'':' value="'+p+'"')+'></progress>';
+ if(!n||['checking','cancelling'].includes(d.state))return bar(null);
+ let i=files.findIndex(f=>d.writing_index!=null?f.index===d.writing_index:f.progress?.status==='writing');
+ if(i<0)i=files.findIndex(f=>!['complete','unchecked'].includes(f.progress?.status));
+ const verifying=d.state==='verifying'||i<0;
+ if(verifying)i=n-1;
+ const p=files[i].progress||{},fraction=p.expected_bytes?Math.min(1,(p.bytes||0)/p.expected_bytes):0;
+ const percent=verifying?99:Math.min(99,Math.floor(100*(i+fraction)/n));
+ return '<span>File '+(i+1)+' of '+n+' · ~'+percent+'%</span>'+bar(percent);
+}
+function cancelButton(d){
+ return btn('cancelCapture',d.state==='blocked'?'Release position':'Cancel disc','small','data-disc="'+d.id+'"');
+}
+function captureCard(d,label){
+ return '<details class="box capture-other" data-card="'+d.id+'" data-inspection="'+h(active.id+'/copy/'+d.id+'/'+d.job)+'"><summary>'+
+  '<span>'+h(badge(d.drive)+' · '+identity(d)+' · '+label(d))+'</span>'+discMeter(d)+'</summary>'+
+  '<div class="buttons">'+btn('editLabel','Edit label','small','data-disc="'+d.id+'"')+
+  (d.state==='cancelling'?'':cancelButton(d))+'</div>'+captureStatus(d)+fileInspection(d)+'</details>';
+}
+function duplicateAlerts(){
+ return Object.entries(active.duplicates||{}).map(([drive,item])=>{
+  const original=active.discs.find(d=>d.id===item.original);
+  const available=active.discs.some(d=>['insert','queued'].includes(d.state)&&!d.attempts?.length);
+  const allowed=available&&item.until>Date.now()/1000,attr='data-job="'+Number(item.job)+'"';
+  return '<section class="box next-action"><div><b>'+h(badge(drive)+' · '+item.label)+'</b><p>'+
+   (allowed?'Reinsert in this bay within five minutes to use the next position once.':
+    'Possible duplicate of '+h(original?identity(original):'a previous disc')+'. No position used. Remove the disc.'+(available?' To keep another copy, allow it and reinsert the disc.':''))+
+   '</p></div><div class="buttons">'+(allowed||!available?'':btn('allowCopy','Allow once','small',attr))+
+   btn('dismissCopy',allowed?'Revoke approval':'Dismiss','small',attr)+'</div></section>';
+ }).join('');
+}
 function captureBoard(keep){
  const position=queuePosition();
  const discs=active.discs,ripped=discs.filter(d=>['review','verified','partial'].includes(d.state));
  const ready=readyScans(),next=ready[0],complete=captureComplete();
+ const blocked=discs.filter(d=>d.state==='blocked'&&d.id!==selected);
+ const open=orderOpen.get(active.id)??(active.active&&discs.some(d=>d.state==='insert'));
  const old=keep?$('#detail'):null;
  if(old)old.remove();
  const label=d=>d.state==='review'&&!d.repair?'Ripped':d.state==='checking'?'Scanning':status[d.state];
  main.innerHTML='<section class="hero"><div><div class="eyebrow">'+(complete?'Ready to name':'Rip in box order')+'</div><h1>'+h(active.title)+'</h1>'+
   '<p class="sub">'+ripped.length+' of '+discs.length+' discs ripped · '+ripped.reduce((n,d)=>n+d.files.filter(f=>!f.skip).length,0)+' files</p></div>'+
   btn(active.active?'pause':'resume',active.active?'Pause':'Resume','small')+'</section>'+
-  '<section class="box workflow"><b>Load → Scan → Rip → Name → Finalize</b><div class="buttons">'+btn('labels','Disc labels')+btn('order','Change disc order')+
+  '<section class="box workflow"><b>Load → Scan → Rip → Name → Finalize</b><div class="buttons">'+btn('labels','Disc labels')+btn('order','Change disc order')+btn('resize','Disc count')+
   (complete?'':btn('bays','Manage bays')+btn('mode','Rip mode · '+modes[active.rip_mode||'manual']))+'</div>'+
   (complete?'':'<p>'+modeHelp[active.rip_mode||'manual']+'</p>')+'</section>'+
+  duplicateAlerts()+
+  (blocked.length?'<div class="box next-action"><b>Needs attention</b><div class="buttons">'+blocked.map(d=>
+   btn('select',h(badge(d.drive)+' · '+discName(d)),'small','data-disc="'+d.id+'"')).join('')+'</div></div>':'')+
   (next?'<div class="box next-action" role="status"><b>Waiting for you · Choose titles and click Rip selected titles</b><div class="buttons">'+ready.map(d=>
     btn('select',h(badge(d.drive)+' · '+discName(d)),'primary','data-disc="'+d.id+'"')).join('')+'</div></div>':'')+
   (complete?'<div class="box next-action"><div><h2>All discs accounted for</h2><p>Review episodes, extras and final filenames.</p></div>'+btn('nameSeries','Name series','primary')+'</div>':loadingPanel())+
-  discs.filter(d=>d.id!==selected&&['ripping','verifying'].includes(d.state)).map(d=>'<details class="box capture-other" data-inspection="'+h(active.id+'/copy/'+d.id)+'"><summary>'+h(identity(d)+' · '+badge(d.drive)+' · '+label(d))+'</summary>'+captureStatus(d)+'</details>').join('')+
-  '<div class="capture-grid">'+captureQueue(discs,label)+'<section class="box" id="detail"></section></div>';
- if(old)$('#detail').replaceWith(old);else detail();
+  discs.filter(liveCard).map(d=>captureCard(d,label)).join('')+
+  '<section class="box" id="detail"></section>'+
+  '<details class="box disc-order" '+(open?'open':'')+'><summary>Disc order · '+ripped.length+' of '+discs.length+' ripped</summary>'+
+  captureQueue(discs,label)+'</details>';
+ $('.disc-order>summary').addEventListener('click',event=>orderOpen.set(active.id,!event.currentTarget.parentElement.open));
+ if(old)$('#detail').replaceWith(old);
+ else if(liveCard(current()))$('#detail').hidden=true;
+ else detail();
  restoreExpanded();restoreQueue(position);nextPrompt();
 }
 
@@ -1095,7 +1140,8 @@ function detail(){
  if(capture&&d.state==='insert'&&!d.attempts?.length)content='<p class="blank">Insert this disc in any free selected bay.</p>';
  if(d.state==='insert'&&!d.attempts?.length)content+='<div class="recovery-actions">'+(demo?btn('simulate','Simulate disc','primary'):btn('loadSelected',(capture?'Open ':'Load this disc in ')+h(badge(d.drive)),'primary'))+'</div>';
  if(d.repair&&!d.saved_names&&['blocked','insert','review'].includes(d.state))content+=btn('cancelRepair','Return to Saved with gaps','quiet');
- $('#detail').innerHTML='<div class="cardhead"><div><h2 class="disc-identity">'+h(d.capture?identity(d):discName(d))+'</h2>'+(d.capture?btn('editLabel','Edit label','small'):'')+'<div class="sub">'+h(capture&&d.state==='insert'&&!d.attempts?.length?'Next disc':d.drive?badge(d.drive):'Not assigned to a bay')+'</div></div>'+(capture&&d.state==='review'?'<span>Ripped</span>':tag(d.state))+'</div>'+content+fileInspection(d);
+ $('#detail').innerHTML='<div class="cardhead"><div><h2 class="disc-identity">'+h(d.capture?identity(d):discName(d))+'</h2>'+(d.capture?btn('editLabel','Edit label','small'):'')+
+  (capture&&['selecting','confirming','blocked'].includes(d.state)?cancelButton(d):'')+'<div class="sub">'+h(capture&&d.state==='insert'&&!d.attempts?.length?'Next disc':d.drive?badge(d.drive):'Not assigned to a bay')+'</div></div>'+(capture&&d.state==='review'?'<span>Ripped</span>':tag(d.state))+'</div>'+content+fileInspection(d);
  if(d.state==='selecting'||review&&!renaming)updatePicks();
  if(review&&!renaming&&$$('.save-file:not(:checked)').length)changes(false);
  else if(review)updateNumberPreview();
@@ -1326,7 +1372,23 @@ document.addEventListener('click',event=>{
   case 'manual':if(readDetails()){pack={provider:'manual',title:details.query,year:details.year};packKey=null;captureDefaults=null;captureSetup();}break;
   case 'load':{const prior=target.innerHTML;target.textContent='Loading disc information…';try{const result=await api('load',{key:target.dataset.key});pack=result.pack;packKey=result.key;captureDefaults=null;captureSetup();}finally{target.innerHTML=prior;}break;}
   case 'labels':labelEditor(active.discs);break;
-  case 'editLabel':labelEditor([disc]);break;
+  case 'editLabel':labelEditor([active.discs.find(d=>d.id===Number(target.dataset.disc))||disc]);break;
+  case 'resize':
+   showDialog('Disc count','<label>Total discs<input type="number" min="1" max="300" id="new-count" value="'+active.discs.length+'"></label>'+
+    '<p>Only unused, unlabeled positions at the end can be removed.</p>'+btn('saveCount','Save count','primary')+btn('close','Cancel'));break;
+  case 'saveCount':{
+   const result=await api('resize',{id,previous:active.discs.length,total:Number($('#new-count').value)});
+   modal.close();applyLoadingResult(result);break;}
+  case 'allowCopy':case 'dismissCopy':{
+   const job=Number(target.dataset.job),drive=Object.keys(active.duplicates).find(k=>active.duplicates[k].job===job);
+   applyLoadingResult(await api('duplicate',{id,drive,job,allow:action==='allowCopy'}));break;}
+  case 'cancelCapture':{
+   const d=active.discs.find(x=>x.id===Number(target.dataset.disc));
+   if(!confirm((d.state==='blocked'?'Release '+identity(d)+' for a new disc? Its label and scan will be cleared.':
+     'Stop '+identity(d)+' in '+badge(d.drive)+'? The tray may open. Remove the disc.')+' RAW files are kept.'))break;
+   const result=await api('cancel_capture',{id,disc:d.id,job:d.job,release:d.state==='blocked'});
+   if(d.id===selected)dirty=false;
+   applyLoadingResult(result);break;}
   case 'saveLabels':{
    const edits=$$('input[data-label]').map(input=>{
     const d=active.discs.find(x=>x.id===Number(input.dataset.label));
@@ -1375,7 +1437,10 @@ document.addEventListener('click',event=>{
   case 'review':
   case 'select':{
    const n=action==='review'?active.discs.find(x=>x.state==='review').id:Number(target.dataset.disc);
-   if(n){dirty=false;renameTargets=null;selected=n;board();if(innerWidth<775)$('#detail').scrollIntoView({behavior:'smooth'});}break;}
+   if(n){dirty=false;renameTargets=null;selected=n;board();
+    const card=$('[data-card="'+n+'"]');
+    if(card)card.open=true;
+    (card||$('#detail')).scrollIntoView({behavior:'smooth',block:'nearest'});}break;}
   case 'replaceDisc':{
    if(!promptDisc)break;
    try{

@@ -225,3 +225,15 @@ dialog:has(#series-editor,#final-names){width:min(860px,96vw)}
 .capture-queue .drive>span:first-of-type{text-align:right;font-size:13px}
 .capture-queue .drive strong{grid-column:1/-1;font-size:14px}
 .capture-queue .drive small{margin:0}
+
+.disc-order{margin-top:16px}
+.disc-order>summary{cursor:pointer;font-weight:650;padding:16px}
+.disc-order .capture-queue{margin:0;border:0}
+.disc-order .capture-queue h3{display:none}
+.capture-other summary{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:14px;font-weight:600}
+.capture-other summary::before{content:"▸"}
+.capture-other[open] summary::before{content:"▾"}
+.capture-other summary span:first-child{flex:1 1 240px;overflow-wrap:anywhere}
+.capture-other progress{accent-color:#117560;width:clamp(120px,22vw,300px);height:14px}
+.capture-other .buttons{padding:0 20px 12px}
+@media(max-width:600px){.capture-other progress{flex:auto}}

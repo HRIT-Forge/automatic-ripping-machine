@@ -14,8 +14,11 @@ class ReplacementRequested(Exception):
 
 
 def pick(state, number):
-    identity = plan.integer(number, 1, len(state["discs"]))
-    return next(d for d in state["discs"] if d["id"] == identity)
+    identity = plan.integer(number)
+    for disc in state["discs"]:
+        if disc["id"] == identity:
+            return disc
+    raise ValueError("Disc no longer available. Refresh Series.")
 
 
 def advance_loading(state, disc):
@@ -134,6 +137,78 @@ class Store:
                 disc["user_label"] = label.strip()
                 if disc.get("repair"):
                     disc["repair"]["original"]["user_label"] = label.strip()
+
+    def resize(self, key, previous, total):
+        total = plan.integer(total, 1, 300)
+        with self.update(key) as state:
+            discs = state["discs"]
+            if (state.get("title_review") != "capture" or len(discs) != previous
+                    or any(d.get("draft") or d.get("saved_names") or d["state"] in
+                           ("publishing", "verified", "partial") for d in discs)):
+                raise ValueError("Disc count changed or naming has started. Refresh Series.")
+            tail = discs[total:]
+            if any(d["state"] not in ("queued", "insert") or d["job"] is not None or any(
+                    d.get(k) for k in ("user_label", "label", "raw", "attempts", "files")) for d in tail):
+                raise ValueError("Only unused, unlabeled positions at the end can be removed.")
+            if any(d["id"] in (state.get("loading") or {}).get("queue", []) for d in tail):
+                state.pop("loading")
+            identity = state.get("next_id", max(d["id"] for d in discs)+1)
+            del discs[total:]
+            while len(discs) < total:
+                discs.append(plan.empty_capture(plan.integer(identity), len(discs)+1))
+                identity += 1
+            state.update(total=total, next_id=identity)
+            plan.assign(state)
+
+    def duplicate_decision(self, key, drive, job, allow):
+        with self.update(key) as state:
+            hold = state.get("duplicates", {}).get(drive)
+            if not hold or hold["job"] != job:
+                raise ValueError("The disc changed. Refresh Series.")
+            if allow:
+                hold["until"] = time.time()+300
+            else:
+                del state["duplicates"][drive]
+
+    @staticmethod
+    def _release(state, disc):
+        state.setdefault("cancelled", []).append(dict(disc))
+        fresh = plan.empty_capture(disc["id"], disc["d"])
+        disc.clear()
+        disc.update(fresh)
+        if disc["id"] in (state.get("loading") or {}).get("queue", []):
+            state.pop("loading")
+        plan.assign(state)
+
+    def cancel(self, token, stop, alive, release=False):
+        with self.owned(token, {"checking", "confirming", "selecting", "ripping", "verifying",
+                                "blocked", "cancelling"}) as (state, disc):
+            if not disc.get("capture") or disc.get("repair") or disc.get("saved_names"):
+                raise ValueError("Only a capture job can be cancelled here.")
+            owner = disc.get("owner")
+            if release != (disc["state"] == "blocked"):
+                raise ValueError("Job status changed. Refresh Series.")
+            if release:
+                if alive(owner):
+                    raise ValueError("Wait for the worker to exit before releasing this position.")
+                self._release(state, disc)
+                return
+            if alive(owner):
+                stop(disc)
+            disc.update(state="cancelling", reason="Stopping this job. RAW files are preserved.")
+            if disc["id"] in (state.get("loading") or {}).get("queue", []):
+                state.pop("loading")
+
+    def settle(self, key, alive):
+        with self.update(key) as state:
+            for disc in state["discs"]:
+                if disc["state"] == "cancelling" and not alive(disc.get("owner")):
+                    copying = disc.get("raw") and disc.get("files") and not disc.get("awaiting_selection")
+                    if disc.get("attempts") or copying:
+                        disc.update(state="blocked", reason="Cancelled. Check RAW, retry or release this position.")
+                        disc.pop("owner", None)
+                    else:
+                        self._release(state, disc)
 
     def reorder(self, key, request):
         """Move a record in box order. Its immutable id still owns the job and RAW files."""
@@ -282,7 +357,21 @@ class Store:
             if state.get("title_review") == "capture" and not (disc and disc.get("attempts")):
                 plan.assign(state)
                 disc = plan.next_capture(state)
-                if drive not in state["free_bays"] or not disc or not plan.compatible(state, disc, drive):
+                if drive not in state["free_bays"] or (disc and not plan.compatible(state, disc, drive)):
+                    raise ValueError("No fresh disc requested in this bay. Check Series.")
+                # A tray can close again after eject. Never advance box order on a repeated volume.
+                volume = (label or "").strip().casefold()
+                holds = state.setdefault("duplicates", {})
+                previous = holds.pop(drive, {})
+                match = next((d for d in state["discs"] if d["job"] is not None
+                              and d["label"].strip().casefold() == volume), None)
+                permitted = (previous.get("volume") == volume and previous.get("until", 0) > time.time())
+                if match and (not disc or not permitted):
+                    holds[drive] = dict(job=job, volume=volume, label=label or "Unlabeled disc",
+                                        original=match["id"])
+                    self._save(db, state)
+                    return "duplicate"
+                if not disc:
                     raise ValueError("No fresh disc requested in this bay. Check Series.")
                 if drive != disc["drive"] and (state.get("loading") or {}).get("follow"):
                     # Manual insertion elsewhere ends the guide without moving any tray.
@@ -315,9 +404,12 @@ class Store:
 
     def blocked(self, token, reason):
         with self.owned(token, plan.BUSY) as (state, disc):
+            if disc["state"] == "cancelling":
+                return False
             if state.get("loading") and state["loading"]["queue"][0] == disc["id"]:
                 state.pop("loading")
             disc.update(state="blocked", reason=str(reason)[:750])
+            return True
 
     @staticmethod
     def _retry_attempt(state, disc, mode):

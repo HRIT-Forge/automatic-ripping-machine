@@ -112,6 +112,62 @@ class Guide(unittest.TestCase):
         state = planning.make_session(options, dict(provider="manual"), self.paths)
         self.key = self.store.start(state)["id"]
 
+    def test_duplicate_guard_precedes_assignment_and_override_is_single_use(self):
+        self.capture_session()
+        a, b, c = self.paths
+        first = self.store.claim(a, 55, "VOL")
+        with self.store.owned(first, {"checking"}) as (state, d):
+            d.update(state="review")
+            state["rip_mode"] = "automatic"
+            planning.assign(state)
+        self.assertEqual(self.store.claim(a, 63, " vol "), "duplicate")
+        self.assertEqual(self.store.claim(b, 64, "NEXT")[1], 2)
+        with self.assertRaises(ValueError):
+            self.store.duplicate_decision(self.key, a, 55, True)
+        self.store.duplicate_decision(self.key, a, 63, True)
+        self.assertEqual(self.store.claim(a, 65, "VOL")[1], 3)
+        self.assertEqual(self.store.claim(c, 66, "VOL"), "duplicate")
+
+    def test_resize_preserves_job_ids_and_labels(self):
+        self.capture_session()
+        with self.store.update(self.key) as state:
+            state["discs"][0]["id"], state["discs"][9]["id"] = 10, 1
+            state["discs"][2]["user_label"] = "Season 3"
+        token = self.store.claim(self.paths[0], 35, "VOL")
+        with self.assertRaises(ValueError):
+            self.store.resize(self.key, 10, 2)
+        self.store.resize(self.key, 10, 3)
+        with self.assertRaises(ValueError):
+            self.store.resize(self.key, 10, 4)
+        with self.store.owned(token, {"checking"}) as (_, disc):
+            self.assertEqual(disc["id"], 10)
+        self.store.resize(self.key, 3, 4)
+        self.assertEqual(self.store.view(self.key)[0]["discs"][-1]["id"], 11)
+
+    def test_cancel_only_owned_job_preserves_partial_raw(self):
+        self.capture_session()
+        a = self.store.claim(self.paths[0], 55, "A", [123, 1])
+        b = self.store.claim(self.paths[1], 56, "B", [124, 2])
+        stopped = []
+
+        def cancel(token, release=False):
+            self.store.cancel(token, lambda d: stopped.append(d["job"]), lambda p: bool(p), release)
+        with self.assertRaises(ValueError):
+            cancel((self.key, a[1], 56))
+        cancel(a)
+        self.assertIs(self.store.blocked(a, "Interrupted"), False)
+        self.store.settle(self.key, lambda p: False)
+        self.assertEqual(stopped, [55])
+        self.assertEqual(self.store.claim(self.paths[0], 57, "C")[1], 1)
+        with self.store.owned(b, {"checking"}) as (_, d):
+            d.update(state="ripping", files=[dict(index=1)], raw="/raw/job56")
+        cancel(b)
+        self.store.settle(self.key, lambda p: False)
+        with self.store.owned(b, {"blocked"}) as (_, d):
+            self.assertEqual(d["raw"], "/raw/job56")
+        cancel(b, True)
+        self.assertEqual(self.store.view(self.key)[0]["cancelled"][-1]["raw"], "/raw/job56")
+
     def test_upgrade_disc_order_session_ignores_empty_reservations(self):
         self.capture_session()
         with self.store.update(self.key) as state:
