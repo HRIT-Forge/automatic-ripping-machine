@@ -216,19 +216,51 @@ assert.equal(vm.runInContext("number(parseCode('S02E03-E04'))",context),'S02E03-
 assert.equal(vm.runInContext("parseCode('S02E04-E01')",context),null);
 console.log('Passed series guide ordering and manual episode range parsing.');
 
-const queueContext=vm.createContext({document:{querySelector:()=>null},window:{}});
+const boardRoot={};
+const queueContext=vm.createContext({document:{querySelector:s=>s==='#main'?boardRoot:null,
+ querySelectorAll:()=>[],activeElement:{closest:()=>null}},window:{}});
 vm.runInContext(helpers+'let active={id:"session"},selected=4,data={drives:[]};'+
  source.slice(source.indexOf('function queueGroups('),source.indexOf('function captureBoard(')),queueContext);
 const queueDiscs=['review','blocked','selecting','ripping','insert','queued','partial','verified'].map((state,i)=>
  ({id:i+1,d:i+1,capture:true,state,files:[],user_label:i===0?'<disc>':''}));
 queueDiscs[3].files=[{index:5},{index:9}];
 queueDiscs[3].writing_index=9;
-const queueHTML=queueContext.captureQueue(queueDiscs,d=>d.state);
-assert.deepEqual([...queueHTML.matchAll(/data-disc="(\d+)"/g)].map(m=>+m[1]),[2,3,7,4,5,6,1,8]);
+const {completed,remaining}=queueContext.captureQueue(queueDiscs,d=>d.state);
+const queueHTML=completed+remaining;
+assert.doesNotMatch(remaining,/data-group="ripped"/);
+assert.equal(queueContext.captureQueue([queueDiscs[0]],d=>d.state).remaining,'');
+assert.equal(queueContext.captureQueue([queueDiscs[1]],d=>d.state).completed,'');
+assert.deepEqual([...queueHTML.matchAll(/data-disc="(\d+)"/g)].map(m=>+m[1]),[1,8,2,3,7,4,5,6]);
 assert.match(queueHTML,/File 2 of 2/);
-assert.match(queueHTML,/<details data-group="ripped" data-inspection="session\/ripped"><summary>Ripped · 2 of 8/);
+assert.match(completed,/^<details class="box capture-queue" data-session="session" data-group="ripped" data-inspection="session\/ripped"><summary>Ripped · 2 of 8/);
 assert.match(queueHTML,/&lt;disc&gt;/);
 assert.deepEqual(queueDiscs.map(d=>d.id),[1,2,3,4,5,6,7,8]);
+Object.assign(queueContext,{queueDiscs,modes:{},modeHelp:{},loadingPanel:()=>'',current:()=>queueDiscs[0],
+ detail:()=>{},restoreExpanded:()=>{},nextPrompt:()=>{}});
+vm.runInContext(source.slice(source.indexOf('function captureComplete('),source.indexOf('function queueGroups('))+
+ source.slice(source.indexOf('function captureBoard('),source.indexOf('function configure('))+
+ 'active.discs=queueDiscs;active.drives=[];captureBoard(false);',queueContext);
+assert.match(boardRoot.innerHTML,/<\/h1>.*?Ripped · 2 of 8.*?class="bay-board".*?Disc order.*?Needs attention/s);
+assert.equal(boardRoot.innerHTML.match(/data-group="ripped"/g).length,1);
+const box=[
+ {d:4,state:'insert',attempts:[{job:99}],user_label:'Season 1 Disc 4'},
+ {d:24,state:'review',job:98,user_label:'Season 5 Disc 3'},
+ {d:25,state:'ripping',job:80,user_label:'Season 5 Disc 4'},
+ {d:26,state:'queued',user_label:'Season 6 Disc 1'},
+ {d:27,state:'queued',user_label:'Season 6 Disc 2'}
+];
+let position=queueContext.boxProgress(box);
+assert.match(position,/Box disc 25.*Season 5 Disc 4.*Next in box order.*Box disc 26 · Season 6 Disc 1/);
+assert.doesNotMatch(position,/Season 1|Disc 3|Season 6 Disc 2/);
+box[2].user_label='';box[2].label='<DVD>';box[3].user_label='';
+position=queueContext.boxProgress(box);
+assert.match(position,/Box disc 24.*Season 5 Disc 3.*Box disc 25.*&lt;DVD&gt;.*Box disc 26/);
+assert.doesNotMatch(position,/Season 6|<DVD>/);
+box[2].volume_position='Season 5 · Disc 4';
+assert.match(queueContext.boxProgress(box),/from volume.*Box disc 25.*Season 5 · Disc 4/);
+assert.equal(queueContext.boxProgress(box.slice(3)),'');
+assert.doesNotMatch(queueContext.boxProgress(box.slice(0,3)),/Next in box order/);
+console.log('Passed box position, older retries, volume fallback and pre-labeled season changes.');
 console.log('Passed grouped disc order, collapsed rips, active file and unchanged naming order.');
 
 const meter=vm.runInNewContext('('+source.slice(source.indexOf('function discMeter('),source.indexOf('function cancelButton('))+')');
@@ -251,3 +283,22 @@ for(const state of ['checking','selecting','ripping','verifying','review','block
  if(state==='selecting')assert.match(markup,/Choose titles/);
 }
 console.log('Passed stable, numerically ordered bay cards across scan, selection, rip and recovery.');
+
+const setupContext=vm.createContext({document:{querySelector:()=>({})},window:{}});
+vm.runInContext(helpers+`
+let details={media:'bd'},captureDefaults;
+let data={drives:[
+ {path:'/dev/sr0',bd:true,excluded:true},
+ {path:'/dev/sr1',bd:true},
+ {path:'/dev/sr2',bd:true,busy:true},
+ {path:'/dev/sr3',bd:false}
+]};
+`+source.slice(source.indexOf('function driveChoices('),source.indexOf('function guideOrder(')),setupContext);
+html=vm.runInContext('driveFields()',setupContext);
+assert.match(html,/sr0" *>/);
+assert.match(html,/sr1" checked>/);
+for(const path of ['sr2','sr3'])assert.ok(html.includes(path+'" disabled>'));
+html=vm.runInContext("captureDefaults={choices:{'/dev/sr0':true,'/dev/sr1':false}};driveFields()",setupContext);
+assert.match(html,/sr0" checked>/);
+assert.match(html,/sr1" *>/);
+console.log('Passed saved Series drive defaults and Advanced options overrides.');

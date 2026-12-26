@@ -46,6 +46,7 @@ class Store:
                 db.execute("BEGIN IMMEDIATE")
             db.execute("CREATE TABLE IF NOT EXISTS batch (id TEXT PRIMARY KEY, active INTEGER, data TEXT)")
             db.execute("CREATE TABLE IF NOT EXISTS catalog (id TEXT PRIMARY KEY, expires REAL, data TEXT)")
+            db.execute("CREATE TABLE IF NOT EXISTS excluded_bays (path TEXT PRIMARY KEY)")
             yield db
 
     def cache(self, item):
@@ -80,10 +81,23 @@ class Store:
             yield state
             self._save(db, state)
 
-    def start(self, state):
+    def excluded_bays(self):
+        with self._db() as db:
+            return {row[0] for row in db.execute("SELECT path FROM excluded_bays")}
+
+    def start(self, state, choices=None):
         with self._db(True) as db:
             if db.execute("SELECT 1 FROM batch WHERE active").fetchone():
                 raise ValueError("Pause the active session first.")
+            # Only save explicit choices. Busy or incompatible bays retain their defaults.
+            if choices is not None:
+                if any(choices.get(path) is not True for path in state["drives"]):
+                    raise ValueError("Check the selected Series drives.")
+                for path, enabled in choices.items():
+                    if enabled:
+                        db.execute("DELETE FROM excluded_bays WHERE path=?", (path,))
+                    else:
+                        db.execute("INSERT OR IGNORE INTO excluded_bays VALUES (?)", (path,))
             state["id"] = secrets.token_hex(12)
             db.execute("INSERT INTO batch VALUES (?,1,?)", (state["id"], json.dumps(state)))
         return state

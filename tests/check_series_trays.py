@@ -69,6 +69,32 @@ class Guide(unittest.TestCase):
         self.hardware = mock.start()
         self.addCleanup(mock.stop)
 
+    def test_saved_series_exclusions_and_tray_selection(self):
+        first, second, third = self.paths
+
+        def start(choices):
+            options = dict(title="Example", drives=[p for p in choices if choices[p]],
+                           titleReview="capture", total=5)
+            state = planning.make_session(options, dict(provider="manual"), self.paths)
+            self.key = self.store.start(state, choices)["id"]
+
+        with self.assertRaises(ValueError):
+            start({first: False, second: True})
+        self.assertEqual(self.store.excluded_bays(), set())
+        self.store.pause(self.key, False, [])
+        start({first: False, second: True, third: True})
+        self.store = Store(self.store.path)
+        self.assertEqual(self.store.excluded_bays(), {first})
+        self.assertIsNone(self.store.claim(first, 99, "OTHER"))
+        self.request(1)
+        self.hardware.assert_called_once_with(second)
+        self.store.pause(self.key, False, [])
+        start({second: False, third: True})  # first is temporarily unavailable
+        self.assertEqual(self.store.excluded_bays(), {first, second})
+        self.store.pause(self.key, False, [])
+        start({first: True, third: True})
+        self.assertEqual(self.store.excluded_bays(), {second})
+
     def test_old_capture_resumes_with_labels_and_keeps_raw_and_jobs(self):
         with self.store.update(self.key) as state:
             state["title_review"] = "capture"

@@ -49,6 +49,7 @@ function rows(x,d){
 }
 let history,active,q,initialPlan,job=304;
 function reset(){
+ for(const drive of drives)delete drive.excluded;
  if(window.armSeriesExample){
   active=null;history=[];return;
  }
@@ -128,6 +129,7 @@ window.armSeriesDemo=async(op,p)=>{
    }
   }
   if(!p.drives.length||!discs.length||discs.length>300)throw Error('Select your drives and 1–300 discs.');
+  for(const drive of drives)if(p.driveChoices?.[drive.path]!==undefined)drive.excluded=!p.driveChoices[drive.path];
   const title=p.title||q;
   active={id:String(++job),runtime:p.runtime,rip_mode:p.ripMode,titleReview:p.titleReview,title_review:p.titleReview,review_all:p.reviewAll,title,year:p.year,provider:p.key==='map'?'disc':'manual',guide:{},drives:p.drives,
     active:true,folder:title+(p.year?' ('+p.year+')':''),discs,edition:p.key==='map'?'Sample edition · DVD':'Disc order'};

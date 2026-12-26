@@ -35,6 +35,16 @@ class SeriesViews(unittest.TestCase):
                                          MAXLENGTH=99999, DISABLE_LOGIN=False, RAW_PATH="/test/raw/")
         self.drives = self.views.SystemDrives.query.order_by.return_value.all
 
+    def test_box_order_volume_hints_are_unambiguous(self):
+        discs = [dict(label="SHOW_S05_D04", s=1, d=25),
+                 dict(label="SHOW_S05_D04", user_label="Season 6 Disc 1"),
+                 dict(label="SHOW_S05_S06_D01"), dict(label="DVD_26"),
+                 dict(label="", attempts=[dict(label="SHOW_S03D02")])]
+        self.views._volume_positions(dict(title_review="capture", discs=discs))
+        self.assertEqual([d.get("volume_position") for d in discs],
+                         ["Season 5 · Disc 4", None, None, None, "Season 3 · Disc 2"])
+        self.assertEqual((discs[0]["s"], discs[0]["d"]), (1, 25))
+
     def test_recorded_sizes_require_matching_runtime(self):
         self.views.Job.query.filter_by.return_value.first.return_value = SimpleNamespace(tracks=[
             SimpleNamespace(track_number=0, filesize=1200, length=1477),

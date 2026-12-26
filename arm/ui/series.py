@@ -39,8 +39,12 @@ def snapshot(store, key=None):
         store.settle(current["id"], worker.is_alive)
         current, history = store.view(key)
     _recorded_sizes(current)
+    _volume_positions(current)
     progress.annotate(current, cfg.arm_config["RAW_PATH"])
     drives = inventory()
+    excluded = store.excluded_bays()
+    for drive in drives:
+        drive["excluded"] = drive["path"] in excluded
     _, saved = dev_profile.profile()
     attached = {d["path"] for d in drives}
     drives.extend(dict(path=path, name=d["name"], busy=True, offline=True, bd=d["bd"])
@@ -49,6 +53,21 @@ def snapshot(store, key=None):
                 development=os.getenv("ARM_GUIDED_DEV") == "1",
                 minimum=int(cfg.arm_config["MINLENGTH"]),
                 root=cfg.arm_config["COMPLETED_PATH"].rstrip("/") + "/tv/")
+
+
+def _volume_positions(current):
+    """Display-only hints for box order. Never change a disc's assignment."""
+    if not current or current.get("title_review") != "capture":
+        return
+    for disc in current["discs"]:
+        if disc.get("user_label"):
+            continue
+        label = disc.get("label") or (disc.get("attempts") or [{}])[-1].get("label")
+        if not label:
+            continue
+        numbers = planning.label_numbers(label)
+        if len(numbers["s"]) == len(numbers["d"]) == 1 and numbers["d"][0]:
+            disc["volume_position"] = f'Season {numbers["s"][0]} · Disc {numbers["d"][0]}'
 
 
 def _recorded_sizes(current):
@@ -137,7 +156,11 @@ def _start(store, data):
         data["drives"] = sorted(data["drives"], key=paths.index)
     available = [d["path"] for d in drives]
     capable = [d["path"] for d in drives if d["bd"]]
-    return store.start(planning.make_session(data, pack, available, capable))["id"]
+    choices = data.get("driveChoices")
+    if choices is not None and (not isinstance(choices, dict) or not set(choices) <= set(available)
+                                or any(not isinstance(v, bool) for v in choices.values())):
+        raise ValueError("Drive availability changed. Refresh Series and check your selection.")
+    return store.start(planning.make_session(data, pack, available, capable), choices)["id"]
 
 
 def _approve(store, key, data):

@@ -2,13 +2,28 @@
 
 ## Rip in box order, then name the series
 
-Choose **Total discs**, **Rip mode** and the drives. Positions follow box order even
+Choose **Total discs**, **Rip mode** and **Series drives**. Uncheck any bay
+you want to keep available for normal ARM jobs. Guided loading, disc assignments
+and retries use only the selected drives. Starting a series saves these defaults
+by device path (such as `/dev/sr2`) for everyone on this ARM server. Check a
+drive again to include it. Busy, offline and incompatible drives keep their
+previous defaults. Existing sessions keep their own drive lists. In a running
+box-order session, use **Manage bays** to disable an idle bay for that session.
+
+Positions follow box order even
 when the printed season numbers restart. **Back** in Advanced options restores
 these choices. Select **Disc labels** to enter the printed names for any position,
 including previous rips. **Edit label** changes just the selected disc. The
 scanned volume stays visible. You can save a label while the scan starts or
 finishes. A concurrent change to the same label still requires review.
 Labels never change files or disc identification.
+
+Below **Ripped**, the latest printed label and its box position stay visible
+alongside **Next in box order**, even when all bays are busy. For example,
+if box disc 25 says Season 5 Disc 4, you see that label next to box disc 26.
+If the next label is unknown, check the packaging for a season change.
+Series can also show a season and disc read from the volume name. Retrying
+an earlier position leaves your place in the box unchanged.
 
 Each selected bay stays in numerical order from loading through review.
 Type the printed label directly beside the volume and press Enter or Save.
@@ -29,11 +44,11 @@ automatic assignment and ejects the disc. If two different discs share a
 label, choose **Allow once** and reinsert in the same bay within five minutes.
 An explicit retry uses its existing position.
 
-**Disc order** at the bottom opens when a bay is ready for more discs.
+Expand **Ripped** just below the series title to see completed discs. It starts
+collapsed and shows the completed count. **Disc order** at the bottom opens when a bay is ready for more discs.
 Your manual choice persists during refreshes. The list puts discs needing
 attention first, followed by in-progress and
-upcoming discs in box order. Expand **Ripped** at the bottom to see completed
-rips. Background refreshes keep your selection and place in the list.
+upcoming discs in box order. Background refreshes keep your selection and place in the list.
 
 **Manual** presents **Rip selected titles** on each scan. **Assisted** copies
 uniform scans and pauses for uncertain scans or alternate groups. **Automatic**
@@ -47,7 +62,7 @@ scanned titles including extras and alternate versions at that time (normally
 after 30 minutes). Only a clear Play All compilation is skipped. Changing
 checkboxes or choosing a group pauses automatic start. Click **Rip selected
 titles** to copy just the checked titles. Review a ripped disc from
-**Disc order** and choose **Rip additional titles** before naming to add
+**Ripped** and choose **Rip additional titles** before naming to add
 skipped titles. Stop guided loading first. Reinsert the same disc in the
 selected empty bay. The original capture remains recoverable.
 
